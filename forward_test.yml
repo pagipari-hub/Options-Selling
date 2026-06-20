@@ -1,0 +1,52 @@
+name: NIFTY Weekly Options Forward Test
+
+on:
+  # Runs every 5 minutes between 09:15 and 15:30 IST on weekdays.
+  # GitHub Actions cron is in UTC. IST = UTC + 5:30.
+  # 09:15 IST = 03:45 UTC   |   15:30 IST = 10:00 UTC
+  schedule:
+    - cron: "*/5 4,5,6,7,8,9 * * 1-5"   # 04:00-09:55 UTC = 09:30-15:25 IST
+    - cron: "45,50,55 3 * * 1-5"        # 03:45,03:50,03:55 UTC = 09:15,09:20,09:25 IST
+    - cron: "0 10 * * 1-5"              # 10:00 UTC = 15:30 IST, EOD square-off tick
+
+  # Lets you trigger a run manually from the GitHub Actions tab for testing
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed so the workflow can commit state.json back to the repo
+
+jobs:
+  run-forward-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4   # safety net: kill the job if it hangs, so the next
+                          # scheduled run isn't blocked
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run forward-test signal check
+        env:
+          SHOONYA_USERID: ${{ secrets.SHOONYA_USERID }}
+          SHOONYA_PASSWORD: ${{ secrets.SHOONYA_PASSWORD }}
+          SHOONYA_TOTP_SECRET: ${{ secrets.SHOONYA_TOTP_SECRET }}
+          SHOONYA_VENDOR_CODE: ${{ secrets.SHOONYA_VENDOR_CODE }}
+          SHOONYA_API_SECRET: ${{ secrets.SHOONYA_API_SECRET }}
+          SHOONYA_IMEI: ${{ secrets.SHOONYA_IMEI }}
+        run: python strategy.py
+
+      - name: Commit updated state back to repo
+        run: |
+          git config user.name "forward-test-bot"
+          git config user.email "actions@github.com"
+          git add state.json trade_log.csv 2>/dev/null || true
+          git diff --quiet --cached || git commit -m "Update state [skip ci]"
+          git push || echo "Nothing to push"

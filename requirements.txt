@@ -1,0 +1,5 @@
+NorenRestApiPy==0.0.22
+pyotp==2.10.0
+websocket-client==1.9.0
+requests
+pandas
