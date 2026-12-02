@@ -72,21 +72,29 @@ def quote(options, symbol, date, expiry, typ, strike):
                 (options.strike==strike)]
     return None if len(q)!=1 else q.iloc[0]
 
-def listed_strike(options, symbol, date, expiry, typ, target, direction):
-    strikes = sorted(options[(options.symbol==symbol)&(options.date==date)&
-        (options.expiry==expiry)&(options.option_type==typ)].strike.unique())
-    if direction=="below": s=[x for x in strikes if x < target]
-    elif direction=="above": s=[x for x in strikes if x > target]
-    else: s=strikes
-    if not s: return None
-    return min(s, key=lambda x: abs(x-target)) if direction=="nearest" else (max(s) if direction=="below" else min(s))
-
 def spread_mark(options, symbol, date, expiry, typ, long_k, short_k):
     a=quote(options,symbol,date,expiry,typ,long_k)
     b=quote(options,symbol,date,expiry,typ,short_k)
     if a is None or b is None: return None
     if pd.isna(a.close) or pd.isna(b.close): return None
     return float(a.close-b.close), slip(a.close)+slip(b.close)
+
+def exit_decision(trade, spread_value, exit_cost, underlying_close, days_to_expiry, held_days):
+    """Apply the specified ordered exit rules to net spread P&L."""
+    if trade["kind"]=="debit":
+        pnl=spread_value-exit_cost-trade["entry_mark"]
+        if pnl <= -0.50*trade["risk"]: return "stop_loss", pnl
+        if pnl >= 0.65*trade["max_profit"]: return "target", pnl
+        if days_to_expiry<=3 or held_days>=10: return "time_exit", pnl
+    else:
+        pnl=trade["entry_mark"]+spread_value-exit_cost
+        if pnl <= -min(1.5*trade["credit"],trade["max_loss"]): return "stop_loss", pnl
+        if ((trade["bull"] and underlying_close<trade["level"]) or
+            (not trade["bull"] and underlying_close>trade["level"])):
+            return "level_break", pnl
+        if pnl >= 0.70*trade["credit"]: return "target", pnl
+        if days_to_expiry<=3 or held_days>=5: return "time_exit", pnl
+    return None, pnl
 
 def run_backtest(u, o, strategy="both"):
     all_rows=[]
@@ -105,14 +113,7 @@ def run_backtest(u, o, strategy="both"):
                 reason=None; exit_mark=None; exit_cost=None
                 if quote_result is not None:
                     mark, exit_cost = quote_result
-                    # Net close value includes slippage on both option legs.
-                    pnl=(mark-exit_cost-t["entry_mark"]) if t["kind"]=="debit" else (t["entry_mark"]+mark-exit_cost)
-                    if t["kind"]=="debit" and pnl <= -0.50*t["risk"]: reason="stop_loss"
-                    elif t["kind"]=="debit" and pnl >= 0.65*t["max_profit"]: reason="target"
-                    elif t["kind"]=="credit" and pnl <= -min(1.5*t["credit"],t["max_loss"]): reason="stop_loss"
-                    elif t["kind"]=="credit" and pnl >= 0.70*t["credit"]: reason="target"
-                    elif t["kind"]=="credit" and ((t["bull"] and r.close<t["level"]) or (not t["bull"] and r.close>t["level"])): reason="level_break"
-                    elif days<=3 or held >= (10 if t["kind"]=="debit" else 5): reason="time_exit"
+                    reason, _ = exit_decision(t,mark,exit_cost,float(r.close),days,held)
                     if reason: exit_mark=mark
                 elif days<=3:
                     reason="missing_expiry_mark"; exit_mark=None
@@ -160,7 +161,7 @@ def run_backtest(u, o, strategy="both"):
                                         "bull":bullish,"expiry":ee,"long":atm,"short":short,
                                         "entry_date":ed.date().isoformat(),"entry_mark":debit,
                                         "risk":debit,"max_profit":width-debit,"entry_i":i+1,
-                                        "level":float(r.close),"_unused":None}
+                                        "level":float(r.close)}
                                     continue
             # Entry B: first observed session of each ISO week, based on prior completed week.
             if strategy in ("B","both"):
