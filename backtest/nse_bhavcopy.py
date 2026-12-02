@@ -84,33 +84,40 @@ def _normalize_cash(df,d):
 
 def collect(start,end,out):
     out=Path(out); out.mkdir(parents=True,exist_ok=True)
+    fo_path=out/"options.csv"; cash_path=out/"underlying.csv"
+    missing_path=out/"missing_sessions.csv"
+    # Stream each session to disk: the full 2019-present archive is too large
+    # to retain as a list of daily DataFrames in runner memory.
+    fo_path.unlink(missing_ok=True); cash_path.unlink(missing_ok=True)
     session=requests.Session(); session.headers.update(HEADERS)
-    # Warm NSE session once; archive endpoints may still reject automated requests.
     try: session.get("https://www.nseindia.com",timeout=15)
     except requests.RequestException: pass
-    fo_parts=[]; cash_parts=[]; missing=[]
+    complete_sessions=0; fo_total=0; cash_total=0; missing=[]
     for d in _date_range(start,end):
         fu,cu=_nse_urls(d)
         try:
             fo=_download(session,fu); cash=_download(session,cu)
             if fo is None or cash is None:
-                # Both archives absent normally means a weekend/market holiday;
+                # Both archives absent normally means a market holiday;
                 # only one side present is a genuine partial-session failure.
                 if fo is not None or cash is not None:
                     missing.append({"date":d.isoformat(),"fo":fo is not None,"cash":cash is not None})
                 continue
-            fo_parts.append(_normalize_fo(fo,d)); cash_parts.append(_normalize_cash(cash,d))
-            print(f"{d}: F&O {len(fo_parts[-1])} option rows; cash {len(cash_parts[-1])} EQ rows")
+            fo=_normalize_fo(fo,d).drop_duplicates(
+                ["date","symbol","expiry","option_type","strike"],keep=False)
+            cash=_normalize_cash(cash,d).drop_duplicates(["date","symbol"],keep=False)
+            fo.to_csv(fo_path,mode="a",header=not fo_path.exists(),index=False)
+            cash.to_csv(cash_path,mode="a",header=not cash_path.exists(),index=False)
+            complete_sessions+=1; fo_total+=len(fo); cash_total+=len(cash)
+            print(f"{d}: F&O {len(fo)} option rows; cash {len(cash)} EQ rows")
         except Exception as e:
             missing.append({"date":d.isoformat(),"error":str(e)})
             print(f"{d}: ERROR {e}")
-    if not fo_parts or not cash_parts: raise RuntimeError("No complete NSE cash + F&O sessions downloaded")
-    fo=pd.concat(fo_parts,ignore_index=True).drop_duplicates(
-        ["date","symbol","expiry","option_type","strike"],keep=False)
-    cash=pd.concat(cash_parts,ignore_index=True).drop_duplicates(["date","symbol"],keep=False)
-    fo.to_csv(out/"options.csv",index=False); cash.to_csv(out/"underlying.csv",index=False)
-    pd.DataFrame(missing).to_csv(out/"missing_sessions.csv",index=False)
-    print(f"Saved {len(cash)} underlying rows, {len(fo)} option rows; {len(missing)} incomplete sessions")
+    if complete_sessions==0:
+        raise RuntimeError("No complete NSE cash + F&O sessions downloaded")
+    pd.DataFrame(missing,columns=["date","fo","cash","error"]).to_csv(missing_path,index=False)
+    print(f"Saved {cash_total} underlying rows, {fo_total} option rows; "
+          f"{complete_sessions} complete sessions; {len(missing)} incomplete sessions")
 
 def main():
     p=argparse.ArgumentParser()
