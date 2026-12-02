@@ -57,29 +57,40 @@ def indicators(g):
 def slip(price):
     return max(MIN_SLIPPAGE, float(price)*SLIPPAGE_RATE)
 
-def monthly_expiry(options, symbol, date):
-    rows = options[(options.symbol==symbol)&(options.date==date)&
-                   (options.expiry>=date+pd.Timedelta(days=7))]
-    if rows.empty: return None
-    expiries = sorted(rows.expiry.unique())
-    # Monthly = final listed expiry in that calendar month; weekly expiries excluded.
-    by_month = {}
-    for e in expiries:
-        key = (pd.Timestamp(e).year, pd.Timestamp(e).month)
-        by_month[key] = max(by_month.get(key, pd.Timestamp.min), pd.Timestamp(e))
-    monthly = set(by_month.values())
-    valid = [e for e in expiries if pd.Timestamp(e) in monthly]
-    return min(valid) if valid else None
+def prepare_options(options):
+    """Build a per-symbol date/expiry/type/strike index for fast historical lookups."""
+    return options.set_index(["date","expiry","option_type","strike"]).sort_index()
 
-def quote(options, symbol, date, expiry, typ, strike):
-    q = options[(options.symbol==symbol)&(options.date==date)&
-                (options.expiry==expiry)&(options.option_type==typ)&
-                (options.strike==strike)]
-    return None if len(q)!=1 else q.iloc[0]
+def monthly_expiry(options, date):
+    try:
+        rows=options.xs(date,level="date")
+    except KeyError:
+        return None
+    expiries=sorted(pd.Timestamp(x) for x in rows.index.get_level_values("expiry").unique()
+                    if pd.Timestamp(x)>=date+pd.Timedelta(days=7))
+    if not expiries: return None
+    # Stock options are monthly; choose the final listed expiry in each expiry month.
+    final_by_month={}
+    for expiry in expiries:
+        key=(expiry.year,expiry.month)
+        final_by_month[key]=max(final_by_month.get(key,pd.Timestamp.min),expiry)
+    return min(final_by_month.values())
 
-def spread_mark(options, symbol, date, expiry, typ, long_k, short_k):
-    a=quote(options,symbol,date,expiry,typ,long_k)
-    b=quote(options,symbol,date,expiry,typ,short_k)
+def quote(options, date, expiry, typ, strike):
+    try:
+        return options.loc[(date,expiry,typ,strike)]
+    except KeyError:
+        return None
+
+def option_chain(options, date, expiry, typ):
+    try:
+        return options.xs((date,expiry,typ),level=("date","expiry","option_type"))
+    except KeyError:
+        return None
+
+def spread_mark(options, date, expiry, typ, long_k, short_k):
+    a=quote(options,date,expiry,typ,long_k)
+    b=quote(options,date,expiry,typ,short_k)
     if a is None or b is None: return None
     if pd.isna(a.close) or pd.isna(b.close) or a.close<=0 or b.close<=0: return None
     return float(a.close-b.close), slip(a.close)+slip(b.close)
@@ -103,7 +114,12 @@ def exit_decision(trade, spread_value, exit_cost, underlying_close, days_to_expi
 
 def run_backtest(u, o, strategy="both"):
     all_rows=[]
-    for symbol, raw in u.groupby("symbol"):
+    option_groups=o.groupby("symbol",observed=True)
+    for symbol, raw in u.groupby("symbol",observed=True):
+        try:
+            symbol_options=prepare_options(option_groups.get_group(symbol).drop(columns=["symbol"]))
+        except KeyError:
+            continue
         g=indicators(raw).reset_index(drop=True)
         open_trade=None
         last_b_entry_week=None
@@ -112,7 +128,7 @@ def run_backtest(u, o, strategy="both"):
             # Manage existing trade first, using daily closing marks.
             if open_trade:
                 t=open_trade
-                quote_result=spread_mark(o,symbol,d,t["expiry"],t["type"],t["long"],t["short"])
+                quote_result=spread_mark(symbol_options,d,t["expiry"],t["type"],t["long"],t["short"])
                 days=(t["expiry"]-d).days
                 held=i-t["entry_i"]
                 reason=None; exit_mark=None; exit_cost=None
@@ -133,7 +149,7 @@ def run_backtest(u, o, strategy="both"):
                         "exit_spread_mark":exit_mark,"pnl_per_share":pnl_per_share})
                     open_trade=None
             if open_trade: continue
-            expiry=monthly_expiry(o,symbol,d)
+            expiry=monthly_expiry(symbol_options,d)
             if expiry is None: continue
             days=(expiry-d).days
             if days<7: continue
@@ -143,13 +159,13 @@ def run_backtest(u, o, strategy="both"):
                 bearish=(r.close<r.prior20low and r.close<r.sma50 and r.rsi14<40)
                 if bullish or bearish:
                     nr=g.iloc[i+1]; ed=nr.date
-                    ee=monthly_expiry(o,symbol,ed)
+                    ee=monthly_expiry(symbol_options,ed)
                     if ee is not None:
                         typ="C" if bullish else "P"
-                        chain=o[(o.symbol==symbol)&(o.date==ed)&(o.expiry==ee)&(o.option_type==typ)]
-                        if not chain.empty:
-                            atm=min(chain.strike.unique(),key=lambda x:abs(x-nr.open))
-                            strikes=sorted(chain.strike.unique())
+                        chain=option_chain(symbol_options,ed,ee,typ)
+                        if chain is not None and not chain.empty:
+                            strikes=sorted(chain.index.unique())
+                            atm=min(strikes,key=lambda x:abs(x-nr.open))
                             shorts=[x for x in strikes if (x>atm if bullish else x<atm)]
                             short=(min(shorts) if bullish and shorts else max(shorts) if shorts else None)
                             # Select two listed strike intervals from ATM, not an assumed strike grid.
@@ -157,7 +173,7 @@ def run_backtest(u, o, strategy="both"):
                                 candidates=[x for x in strikes if (x>atm if bullish else x<atm)]
                                 short=(candidates[1] if len(candidates)>=2 and bullish else
                                        candidates[-2] if len(candidates)>=2 else None)
-                            a=quote(o,symbol,ed,ee,typ,atm); b=quote(o,symbol,ed,ee,typ,short) if short is not None else None
+                            a=quote(symbol_options,ed,ee,typ,atm); b=quote(symbol_options,ed,ee,typ,short) if short is not None else None
                             if a is not None and b is not None and a.open>0 and b.open>0:
                                 debit=float(a.open)-float(b.open)+slip(a.open)+slip(b.open)
                                 width=abs(float(short)-float(atm))
@@ -183,10 +199,10 @@ def run_backtest(u, o, strategy="both"):
                             bull=prev.close>avg
                             typ="P" if bull else "C"
                             target=prev.low*0.99 if bull else prev.high*1.01
-                            chain=o[(o.symbol==symbol)&(o.date==d)&(o.expiry==expiry)&(o.option_type==typ)]
-                            if not chain.empty:
+                            chain=option_chain(symbol_options,d,expiry,typ)
+                            if chain is not None and not chain.empty:
                                 # Use closest compliant listed short strike and two listed strikes outward.
-                                strikes=sorted(chain.strike.unique())
+                                strikes=sorted(chain.index.unique())
                                 compliant=[x for x in strikes if (x<target if bull else x>target)]
                                 if compliant:
                                     short=max(compliant) if bull else min(compliant)
@@ -195,7 +211,7 @@ def run_backtest(u, o, strategy="both"):
                                           sorted(outward)[1] if not bull and len(outward)>=2 else None)
                                     # If the short strike is already beyond spot, skip.
                                     if long is not None and ((bull and short<r.open) or (not bull and short>r.open)):
-                                        s=quote(o,symbol,d,expiry,typ,short); l=quote(o,symbol,d,expiry,typ,long)
+                                        s=quote(symbol_options,d,expiry,typ,short); l=quote(symbol_options,d,expiry,typ,long)
                                         if s is not None and l is not None and s.open>0 and l.open>0:
                                             credit=float(s.open)-float(l.open)-slip(s.open)-slip(l.open)
                                             width=abs(float(short)-float(long))
@@ -206,7 +222,7 @@ def run_backtest(u, o, strategy="both"):
                                                     "credit":credit,"max_loss":width-credit,"entry_i":i,
                                                     "level":float(prev.low if bull else prev.high)}
                                                 # B enters at today's open, so today's close is its first exit check.
-                                                same_day=spread_mark(o,symbol,d,expiry,typ,long,short)
+                                                same_day=spread_mark(symbol_options,d,expiry,typ,long,short)
                                                 if same_day is not None:
                                                     mark,cost=same_day
                                                     reason,pnl=exit_decision(open_trade,mark,cost,float(r.close),days,0)
