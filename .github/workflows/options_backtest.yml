@@ -1,6 +1,11 @@
 name: Historical Stock Options Backtest
 
 on:
+  push:
+    branches: ["feature/historical-options-backtest"]
+    paths:
+      - "backtest/**"
+      - ".github/workflows/options_backtest.yml"
   workflow_dispatch:
     inputs:
       start_date:
@@ -23,6 +28,11 @@ on:
 permissions:
   contents: read
 
+env:
+  BACKTEST_START_DATE: ${{ inputs.start_date || '2019-01-01' }}
+  BACKTEST_END_DATE: ${{ inputs.end_date || '2026-12-01' }}
+  BACKTEST_STRATEGY: ${{ inputs.strategy || 'both' }}
+
 jobs:
   backtest:
     runs-on: ubuntu-latest
@@ -38,21 +48,21 @@ jobs:
       - name: Download official NSE bhavcopies
         run: >-
           python backtest/nse_bhavcopy.py
-          --start "${{ inputs.start_date }}"
-          --end "${{ inputs.end_date }}"
+          --start "$BACKTEST_START_DATE"
+          --end "$BACKTEST_END_DATE"
           --out nse-data
       - name: Run spread backtest
         run: >-
           python backtest/options_backtest.py
           --underlying nse-data/underlying.csv
           --options nse-data/options.csv
-          --strategy "${{ inputs.strategy }}"
+          --strategy "$BACKTEST_STRATEGY"
           --out backtest-results
       - name: Upload reproducible data and results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stock-options-backtest-${{ inputs.start_date }}-${{ inputs.end_date }}
+          name: stock-options-backtest-${{ env.BACKTEST_START_DATE }}-${{ env.BACKTEST_END_DATE }}
           path: |
             nse-data/
             backtest-results/
