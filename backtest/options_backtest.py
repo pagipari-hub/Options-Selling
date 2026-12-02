@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Daily-close backtest for monthly NSE stock-option vertical spreads.
+
+Input files are normalized CSVs:
+underlying: date,symbol,open,high,low,close
+options: date,symbol,expiry,option_type,strike,open,high,low,close
+Prices are per-share premiums. The engine deliberately refuses incomplete or
+ambiguous option marks; it never fabricates premiums.
+"""
+from __future__ import annotations
+import argparse
+import calendar
+from pathlib import Path
+import pandas as pd
+
+SLIPPAGE_RATE = 0.03
+MIN_SLIPPAGE = 0.20
+
+def load_data(underlying_path: str, options_path: str):
+    u = pd.read_csv(underlying_path, parse_dates=["date"])
+    o = pd.read_csv(options_path, parse_dates=["date", "expiry"])
+    u.columns = [c.strip().lower() for c in u.columns]
+    o.columns = [c.strip().lower() for c in o.columns]
+    for c in ("symbol","open","high","low","close"):
+        if c not in u: raise ValueError(f"underlying CSV missing {c}")
+    for c in ("symbol","expiry","option_type","strike","open","high","low","close"):
+        if c not in o: raise ValueError(f"options CSV missing {c}")
+    u["symbol"] = u.symbol.astype(str).str.upper()
+    o["symbol"] = o.symbol.astype(str).str.upper()
+    o["option_type"] = o.option_type.astype(str).str.upper().str[0]
+    for df in (u,o):
+        df["date"] = pd.to_datetime(df.date).dt.normalize()
+    o["expiry"] = pd.to_datetime(o.expiry).dt.normalize()
+    u = u.sort_values(["symbol","date"]).drop_duplicates(["symbol","date"], keep=False)
+    o = o.sort_values(["symbol","date","expiry","option_type","strike"]).drop_duplicates(
+        ["symbol","date","expiry","option_type","strike"], keep=False)
+    if u.empty or o.empty: raise ValueError("No usable market data after validation")
+    return u, o
+
+def indicators(g):
+    g = g.sort_values("date").copy()
+    g["sma50"] = g.close.rolling(50, min_periods=50).mean()
+    delta = g.close.diff()
+    gain, loss = delta.clip(lower=0), -delta.clip(upper=0)
+    rs = gain.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / loss.ewm(
+        alpha=1/14, adjust=False, min_periods=14).mean().replace(0, float("nan"))
+    g["rsi14"] = 100 - 100/(1+rs)
+    g["prior20high"] = g.high.shift(1).rolling(20, min_periods=20).max()
+    g["prior20low"] = g.low.shift(1).rolling(20, min_periods=20).min()
+    return g
+
+def slip(price):
+    return max(MIN_SLIPPAGE, float(price)*SLIPPAGE_RATE)
+
+def monthly_expiry(options, symbol, date):
+    rows = options[(options.symbol==symbol)&(options.date==date)&
+                   (options.expiry>=date+pd.Timedelta(days=7))]
+    if rows.empty: return None
+    expiries = sorted(rows.expiry.unique())
+    # Monthly = final listed expiry in that calendar month; weekly expiries excluded.
+    by_month = {}
+    for e in expiries:
+        key = (pd.Timestamp(e).year, pd.Timestamp(e).month)
+        by_month[key] = max(by_month.get(key, pd.Timestamp.min), pd.Timestamp(e))
+    monthly = set(by_month.values())
+    valid = [e for e in expiries if pd.Timestamp(e) in monthly]
+    return min(valid) if valid else None
+
+def quote(options, symbol, date, expiry, typ, strike):
+    q = options[(options.symbol==symbol)&(options.date==date)&
+                (options.expiry==expiry)&(options.option_type==typ)&
+                (options.strike==strike)]
+    return None if len(q)!=1 else q.iloc[0]
+
+def listed_strike(options, symbol, date, expiry, typ, target, direction):
+    strikes = sorted(options[(options.symbol==symbol)&(options.date==date)&
+        (options.expiry==expiry)&(options.option_type==typ)].strike.unique())
+    if direction=="below": s=[x for x in strikes if x < target]
+    elif direction=="above": s=[x for x in strikes if x > target]
+    else: s=strikes
+    if not s: return None
+    return min(s, key=lambda x: abs(x-target)) if direction=="nearest" else (max(s) if direction=="below" else min(s))
+
+def spread_mark(options, symbol, date, expiry, typ, long_k, short_k):
+    a=quote(options,symbol,date,expiry,typ,long_k)
+    b=quote(options,symbol,date,expiry,typ,short_k)
+    if a is None or b is None: return None
+    if pd.isna(a.close) or pd.isna(b.close): return None
+    return float(a.close-b.close)
+
+def run_backtest(u, o, strategy="both"):
+    all_rows=[]
+    for symbol, raw in u.groupby("symbol"):
+        g=indicators(raw).reset_index(drop=True)
+        open_trade=None
+        last_b_entry_week=None
+        for i in range(50,len(g)):
+            r=g.iloc[i]; d=r.date
+            # Manage existing trade first, using daily closing marks.
+            if open_trade:
+                t=open_trade
+                mark=spread_mark(o,symbol,d,t["expiry"],t["type"],t["long"],t["short"])
+                days=(t["expiry"]-d).days
+                held=i-t["entry_i"]
+                reason=None; exit_mark=None
+                if mark is not None:
+                    pnl=(mark-t["entry_mark"]) if t["kind"]=="debit" else (t["entry_mark"]-mark)
+                    if t["kind"]=="debit" and pnl <= -0.50*t["risk"]: reason="stop_loss"
+                    elif t["kind"]=="debit" and pnl >= 0.65*t["max_profit"]: reason="target"
+                    elif t["kind"]=="credit" and pnl <= -min(1.5*t["credit"],t["max_loss"]): reason="stop_loss"
+                    elif t["kind"]=="credit" and pnl >= 0.70*t["credit"]: reason="target"
+                    elif t["kind"]=="credit" and ((t["bull"] and r.close<t["level"]) or (not t["bull"] and r.close>t["level"])): reason="level_break"
+                    elif days<=3 or held >= (10 if t["kind"]=="debit" else 5): reason="time_exit"
+                    if reason: exit_mark=mark
+                elif days<=3:
+                    reason="missing_expiry_mark"; exit_mark=None
+                if reason:
+                    if exit_mark is not None:
+                        # Closing debit spread sells long and buys short; credit spread opposite.
+                        exit_cost=slip(max(exit_mark,0))
+                        pnl_per_share=(exit_mark-t["entry_mark"] if t["kind"]=="debit" else t["entry_mark"]-exit_mark)-exit_cost
+                    else: pnl_per_share=float("nan")
+                    all_rows.append({**{k:v for k,v in t.items() if not k.startswith("_")},
+                        "exit_date":d.date().isoformat(),"exit_reason":reason,
+                        "exit_spread_mark":exit_mark,"pnl_per_share":pnl_per_share})
+                    open_trade=None
+            if open_trade: continue
+            expiry=monthly_expiry(o,symbol,d)
+            if expiry is None: continue
+            days=(expiry-d).days
+            if days<7: continue
+            # Entry A: signal on close, execute next session open.
+            if strategy in ("A","both") and i+1<len(g):
+                bullish=(r.close>r.prior20high and r.close>r.sma50 and r.rsi14>60)
+                bearish=(r.close<r.prior20low and r.close<r.sma50 and r.rsi14<40)
+                if bullish or bearish:
+                    nr=g.iloc[i+1]; ed=nr.date
+                    ee=monthly_expiry(o,symbol,ed)
+                    if ee is not None:
+                        typ="C" if bullish else "P"
+                        chain=o[(o.symbol==symbol)&(o.date==ed)&(o.expiry==ee)&(o.option_type==typ)]
+                        if not chain.empty:
+                            atm=min(chain.strike.unique(),key=lambda x:abs(x-nr.open))
+                            strikes=sorted(chain.strike.unique())
+                            shorts=[x for x in strikes if (x>atm if bullish else x<atm)]
+                            short=(min(shorts,key=lambda x:abs(x-atm)-0) if bullish and shorts else
+                                   max(shorts,key=lambda x:abs(x-atm)) if shorts else None)
+                            # Select two listed strike intervals from ATM, not an assumed strike grid.
+                            if short is not None:
+                                candidates=[x for x in strikes if (x>atm if bullish else x<atm)]
+                                short=(candidates[1] if len(candidates)>=2 and bullish else
+                                       candidates[-2] if len(candidates)>=2 else None)
+                            a=quote(o,symbol,ed,ee,typ,atm); b=quote(o,symbol,ed,ee,typ,short) if short is not None else None
+                            if a is not None and b is not None:
+                                debit=float(a.open)-float(b.open)+slip(a.open)+slip(b.open)
+                                width=abs(float(short)-float(atm))
+                                if 0<debit<=0.60*width:
+                                    open_trade={"symbol":symbol,"strategy":"A","kind":"debit","type":typ,
+                                        "bull":bullish,"expiry":ee,"long":atm,"short":short,
+                                        "entry_date":ed.date().isoformat(),"entry_mark":debit,
+                                        "risk":debit,"max_profit":width-debit,"entry_i":i+1,
+                                        "level":float(r.close),"_unused":None}
+                                    continue
+            # Entry B: first observed session of each ISO week, based on prior completed week.
+            if strategy in ("B","both"):
+                wk=d.isocalendar()[:2]
+                if wk!=last_b_entry_week:
+                    last_b_entry_week=wk
+                    hist=g.iloc[:i]
+                    if len(hist)>=10:
+                        hist=hist.copy(); hist["week"]=hist.date.dt.to_period("W-FRI")
+                        weekly=hist.groupby("week").agg(close=("close","last"),high=("high","max"),low=("low","min"))
+                        if len(weekly)>=10:
+                            prev=weekly.iloc[-1]; avg=weekly.close.tail(10).mean()
+                            bull=prev.close>avg
+                            typ="P" if bull else "C"
+                            target=prev.low*0.99 if bull else prev.high*1.01
+                            chain=o[(o.symbol==symbol)&(o.date==d)&(o.expiry==expiry)&(o.option_type==typ)]
+                            if not chain.empty:
+                                # Use closest compliant listed short strike and two listed strikes outward.
+                                strikes=sorted(chain.strike.unique())
+                                compliant=[x for x in strikes if (x<target if bull else x>target)]
+                                if compliant:
+                                    short=max(compliant) if bull else min(compliant)
+                                    outward=[x for x in strikes if (x<short if bull else x>short)]
+                                    long=(sorted(outward)[-2] if bull and len(outward)>=2 else
+                                          sorted(outward)[1] if not bull and len(outward)>=2 else None)
+                                    # If the short strike is already beyond spot, skip.
+                                    if long is not None and ((bull and short<r.close) or (not bull and short>r.close)):
+                                        s=quote(o,symbol,d,expiry,typ,short); l=quote(o,symbol,d,expiry,typ,long)
+                                        if s is not None and l is not None:
+                                            credit=float(s.open)-float(l.open)-slip(s.open)-slip(l.open)
+                                            width=abs(float(short)-float(long))
+                                            if credit>=0.10*width:
+                                                open_trade={"symbol":symbol,"strategy":"B","kind":"credit","type":typ,
+                                                    "bull":bull,"expiry":expiry,"long":long,"short":short,
+                                                    "entry_date":d.date().isoformat(),"entry_mark":credit,
+                                                    "credit":credit,"max_loss":width-credit,"entry_i":i,
+                                                    "level":float(prev.low if bull else prev.high),"_unused":None}
+                                                continue
+    return pd.DataFrame(all_rows)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--underlying",required=True); p.add_argument("--options",required=True)
+    p.add_argument("--strategy",choices=["A","B","both"],default="both")
+    p.add_argument("--out",default="backtest-results")
+    a=p.parse_args(); u,o=load_data(a.underlying,a.options)
+    trades=run_backtest(u,o,a.strategy)
+    out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
+    trades.to_csv(out/"trades.csv",index=False)
+    summary={"trades":len(trades)}
+    if not trades.empty:
+        summary.update({"win_rate_pct":round((trades.pnl_per_share>0).mean()*100,2),
+            "total_pnl_per_share":round(trades.pnl_per_share.sum(),2),
+            "avg_pnl_per_share":round(trades.pnl_per_share.mean(),2)})
+    pd.Series(summary).to_json(out/"summary.json",indent=2)
+    print(pd.Series(summary).to_string())
+
+if __name__=="__main__": main()
