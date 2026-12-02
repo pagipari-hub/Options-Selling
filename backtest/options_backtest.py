@@ -121,6 +121,7 @@ def exit_decision(trade, spread_value, exit_cost, underlying_close, days_to_expi
 
 def run_backtest(u, o, strategy="both"):
     all_rows=[]
+    open_trade=None
     option_groups=o.groupby("symbol",observed=True)
     for symbol, raw in u.groupby("symbol",observed=True):
         try:
@@ -246,7 +247,6 @@ def run_backtest(u, o, strategy="both"):
     return pd.DataFrame(all_rows)
 
 def summarize_trades(trades):
-    priced=trades.dropna(subset=["pnl_per_share"]).copy() if not trades.empty else trades
     def stats(frame):
         values=frame.pnl_per_share.dropna() if not frame.empty else pd.Series(dtype=float)
         wins=values[values>0]; losses=values[values<0]
