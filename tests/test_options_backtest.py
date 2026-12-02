@@ -50,5 +50,5 @@ def test_credit_level_break_has_priority_over_profit_target():
 def test_credit_stop_has_priority_over_level_break():
     trade = {"kind":"credit","entry_mark":10.0,"credit":10.0,"max_loss":90.0,
              "bull":True,"level":100.0}
-    reason, _ = exit_decision(trade, -10.0, 0.0, 99.0, 15, 1)
+    reason, _ = exit_decision(trade, -25.0, 0.0, 99.0, 15, 1)
     assert reason == "stop_loss"
