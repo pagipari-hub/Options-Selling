@@ -81,7 +81,7 @@ def spread_mark(options, symbol, date, expiry, typ, long_k, short_k):
     a=quote(options,symbol,date,expiry,typ,long_k)
     b=quote(options,symbol,date,expiry,typ,short_k)
     if a is None or b is None: return None
-    if pd.isna(a.close) or pd.isna(b.close): return None
+    if pd.isna(a.close) or pd.isna(b.close) or a.close<=0 or b.close<=0: return None
     return float(a.close-b.close), slip(a.close)+slip(b.close)
 
 def exit_decision(trade, spread_value, exit_cost, underlying_close, days_to_expiry, held_days):
@@ -158,7 +158,7 @@ def run_backtest(u, o, strategy="both"):
                                 short=(candidates[1] if len(candidates)>=2 and bullish else
                                        candidates[-2] if len(candidates)>=2 else None)
                             a=quote(o,symbol,ed,ee,typ,atm); b=quote(o,symbol,ed,ee,typ,short) if short is not None else None
-                            if a is not None and b is not None:
+                            if a is not None and b is not None and a.open>0 and b.open>0:
                                 debit=float(a.open)-float(b.open)+slip(a.open)+slip(b.open)
                                 width=abs(float(short)-float(atm))
                                 if 0<debit<=0.60*width:
@@ -194,9 +194,9 @@ def run_backtest(u, o, strategy="both"):
                                     long=(sorted(outward)[-2] if bull and len(outward)>=2 else
                                           sorted(outward)[1] if not bull and len(outward)>=2 else None)
                                     # If the short strike is already beyond spot, skip.
-                                    if long is not None and ((bull and short<r.close) or (not bull and short>r.close)):
+                                    if long is not None and ((bull and short<r.open) or (not bull and short>r.open)):
                                         s=quote(o,symbol,d,expiry,typ,short); l=quote(o,symbol,d,expiry,typ,long)
-                                        if s is not None and l is not None:
+                                        if s is not None and l is not None and s.open>0 and l.open>0:
                                             credit=float(s.open)-float(l.open)-slip(s.open)-slip(l.open)
                                             width=abs(float(short)-float(long))
                                             if 0 < credit < width and credit>=0.10*width:
@@ -204,7 +204,17 @@ def run_backtest(u, o, strategy="both"):
                                                     "bull":bull,"expiry":expiry,"long":long,"short":short,
                                                     "entry_date":d.date().isoformat(),"entry_mark":credit,
                                                     "credit":credit,"max_loss":width-credit,"entry_i":i,
-                                                    "level":float(prev.low if bull else prev.high),"_unused":None}
+                                                    "level":float(prev.low if bull else prev.high)}
+                                                # B enters at today's open, so today's close is its first exit check.
+                                                same_day=spread_mark(o,symbol,d,expiry,typ,long,short)
+                                                if same_day is not None:
+                                                    mark,cost=same_day
+                                                    reason,pnl=exit_decision(open_trade,mark,cost,float(r.close),days,0)
+                                                    if reason:
+                                                        all_rows.append({**open_trade,"exit_date":d.date().isoformat(),
+                                                            "exit_reason":reason,"exit_spread_mark":mark,
+                                                            "pnl_per_share":pnl})
+                                                        open_trade=None
                                                 continue
     return pd.DataFrame(all_rows)
 
