@@ -94,7 +94,10 @@ def collect(start,end,out):
         try:
             fo=_download(session,fu); cash=_download(session,cu)
             if fo is None or cash is None:
-                missing.append({"date":d.isoformat(),"fo":fo is not None,"cash":cash is not None})
+                # Both archives absent normally means a weekend/market holiday;
+                # only one side present is a genuine partial-session failure.
+                if fo is not None or cash is not None:
+                    missing.append({"date":d.isoformat(),"fo":fo is not None,"cash":cash is not None})
                 continue
             fo_parts.append(_normalize_fo(fo,d)); cash_parts.append(_normalize_cash(cash,d))
             print(f"{d}: F&O {len(fo_parts[-1])} option rows; cash {len(cash_parts[-1])} EQ rows")
