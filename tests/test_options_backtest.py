@@ -1,6 +1,6 @@
 import pandas as pd
 import pytest
-from backtest.options_backtest import indicators, slip, monthly_expiry, spread_mark, exit_decision
+from backtest.options_backtest import indicators, slip, monthly_expiry, spread_mark, exit_decision, prepare_options
 
 def test_slippage_floor_and_percentage():
     assert slip(2.0) == 0.20
@@ -20,7 +20,8 @@ def test_monthly_expiry_chooses_last_expiry_of_month():
         "symbol":["ABC"]*3, "date":[d]*3,
         "expiry":pd.to_datetime(["2024-01-11","2024-01-18","2024-01-25"]),
     })
-    assert monthly_expiry(options,"ABC",d) == pd.Timestamp("2024-01-25")
+    indexed=prepare_options(options.assign(option_type="C",strike=100,open=1,high=1,low=1,close=1))
+    assert monthly_expiry(indexed,d) == pd.Timestamp("2024-01-25")
 
 def test_spread_mark_is_long_minus_short_and_slippage_per_leg():
     options = pd.DataFrame([
@@ -29,7 +30,8 @@ def test_spread_mark_is_long_minus_short_and_slippage_per_leg():
         {"symbol":"ABC","date":pd.Timestamp("2024-01-02"),"expiry":pd.Timestamp("2024-01-25"),
          "option_type":"C","strike":110,"close":2.0},
     ])
-    mark, costs = spread_mark(options,"ABC",pd.Timestamp("2024-01-02"),
+    indexed=prepare_options(options)
+    mark, costs = spread_mark(indexed,pd.Timestamp("2024-01-02"),
                               pd.Timestamp("2024-01-25"),"C",100,110)
     assert mark == 3.0
     assert costs == pytest.approx(0.4)
