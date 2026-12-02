@@ -86,7 +86,7 @@ def spread_mark(options, symbol, date, expiry, typ, long_k, short_k):
     b=quote(options,symbol,date,expiry,typ,short_k)
     if a is None or b is None: return None
     if pd.isna(a.close) or pd.isna(b.close): return None
-    return float(a.close-b.close)
+    return float(a.close-b.close), slip(a.close)+slip(b.close)
 
 def run_backtest(u, o, strategy="both"):
     all_rows=[]
@@ -99,12 +99,14 @@ def run_backtest(u, o, strategy="both"):
             # Manage existing trade first, using daily closing marks.
             if open_trade:
                 t=open_trade
-                mark=spread_mark(o,symbol,d,t["expiry"],t["type"],t["long"],t["short"])
+                quote_result=spread_mark(o,symbol,d,t["expiry"],t["type"],t["long"],t["short"])
                 days=(t["expiry"]-d).days
                 held=i-t["entry_i"]
-                reason=None; exit_mark=None
-                if mark is not None:
-                    pnl=(mark-t["entry_mark"]) if t["kind"]=="debit" else (t["entry_mark"]-mark)
+                reason=None; exit_mark=None; exit_cost=None
+                if quote_result is not None:
+                    mark, exit_cost = quote_result
+                    # Net close value includes slippage on both option legs.
+                    pnl=(mark-exit_cost-t["entry_mark"]) if t["kind"]=="debit" else (t["entry_mark"]+mark-exit_cost)
                     if t["kind"]=="debit" and pnl <= -0.50*t["risk"]: reason="stop_loss"
                     elif t["kind"]=="debit" and pnl >= 0.65*t["max_profit"]: reason="target"
                     elif t["kind"]=="credit" and pnl <= -min(1.5*t["credit"],t["max_loss"]): reason="stop_loss"
@@ -116,9 +118,9 @@ def run_backtest(u, o, strategy="both"):
                     reason="missing_expiry_mark"; exit_mark=None
                 if reason:
                     if exit_mark is not None:
-                        # Closing debit spread sells long and buys short; credit spread opposite.
-                        exit_cost=slip(max(exit_mark,0))
-                        pnl_per_share=(exit_mark-t["entry_mark"] if t["kind"]=="debit" else t["entry_mark"]-exit_mark)-exit_cost
+                        # Same net P&L used by exit rules; both legs pay slippage.
+                        pnl_per_share=(exit_mark-exit_cost-t["entry_mark"] if t["kind"]=="debit"
+                                       else t["entry_mark"]+exit_mark-exit_cost)
                     else: pnl_per_share=float("nan")
                     all_rows.append({**{k:v for k,v in t.items() if not k.startswith("_")},
                         "exit_date":d.date().isoformat(),"exit_reason":reason,
@@ -143,8 +145,7 @@ def run_backtest(u, o, strategy="both"):
                             atm=min(chain.strike.unique(),key=lambda x:abs(x-nr.open))
                             strikes=sorted(chain.strike.unique())
                             shorts=[x for x in strikes if (x>atm if bullish else x<atm)]
-                            short=(min(shorts,key=lambda x:abs(x-atm)-0) if bullish and shorts else
-                                   max(shorts,key=lambda x:abs(x-atm)) if shorts else None)
+                            short=(min(shorts) if bullish and shorts else max(shorts) if shorts else None)
                             # Select two listed strike intervals from ATM, not an assumed strike grid.
                             if short is not None:
                                 candidates=[x for x in strikes if (x>atm if bullish else x<atm)]
