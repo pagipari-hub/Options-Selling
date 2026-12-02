@@ -239,10 +239,10 @@ def run_backtest(u, o, strategy="both"):
                                                             "pnl_per_share":pnl})
                                                         open_trade=None
                                                 continue
-    # Preserve any position still open at the end of the requested sample.
-    if open_trade:
-        all_rows.append({**open_trade,"exit_date":None,"exit_reason":"open_at_end_of_data",
-                         "exit_spread_mark":None,"pnl_per_share":float("nan")})
+        # Preserve any position still open at the end of this symbol's sample.
+        if open_trade:
+            all_rows.append({**open_trade,"exit_date":None,"exit_reason":"open_at_end_of_data",
+                             "exit_spread_mark":None,"pnl_per_share":float("nan")})
     return pd.DataFrame(all_rows)
 
 def summarize_trades(trades):
