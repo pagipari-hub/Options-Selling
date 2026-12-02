@@ -1,0 +1,29 @@
+name: Backtest Engine Tests
+
+on:
+  pull_request:
+    paths:
+      - "backtest/**"
+      - "tests/**"
+      - ".github/workflows/backtest-tests.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "backtest/**"
+      - "tests/**"
+      - ".github/workflows/backtest-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pandas pytest
+      - run: python -m compileall -q backtest
+      - run: python -m pytest -q
