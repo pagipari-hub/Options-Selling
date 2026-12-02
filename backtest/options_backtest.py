@@ -42,9 +42,14 @@ def indicators(g):
     g["sma50"] = g.close.rolling(50, min_periods=50).mean()
     delta = g.close.diff()
     gain, loss = delta.clip(lower=0), -delta.clip(upper=0)
-    rs = gain.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / loss.ewm(
-        alpha=1/14, adjust=False, min_periods=14).mean().replace(0, float("nan"))
-    g["rsi14"] = 100 - 100/(1+rs)
+    avg_gain = gain.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    avg_loss = loss.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    rs = avg_gain / avg_loss.replace(0, float("nan"))
+    rsi = 100 - 100/(1+rs)
+    rsi = rsi.mask((avg_loss==0) & (avg_gain>0),100)
+    rsi = rsi.mask((avg_gain==0) & (avg_loss>0),0)
+    rsi = rsi.mask((avg_gain==0) & (avg_loss==0),50)
+    g["rsi14"] = rsi
     g["prior20high"] = g.high.shift(1).rolling(20, min_periods=20).max()
     g["prior20low"] = g.low.shift(1).rolling(20, min_periods=20).min()
     return g
@@ -166,7 +171,8 @@ def run_backtest(u, o, strategy="both"):
             # Entry B: first observed session of each ISO week, based on prior completed week.
             if strategy in ("B","both"):
                 wk=d.isocalendar()[:2]
-                if wk!=last_b_entry_week:
+                prior_wk=g.iloc[i-1].date.isocalendar()[:2] if i>0 else None
+                if wk!=prior_wk and wk!=last_b_entry_week:
                     last_b_entry_week=wk
                     hist=g.iloc[:i]
                     if len(hist)>=10:
@@ -193,7 +199,7 @@ def run_backtest(u, o, strategy="both"):
                                         if s is not None and l is not None:
                                             credit=float(s.open)-float(l.open)-slip(s.open)-slip(l.open)
                                             width=abs(float(short)-float(long))
-                                            if credit>=0.10*width:
+                                            if 0 < credit < width and credit>=0.10*width:
                                                 open_trade={"symbol":symbol,"strategy":"B","kind":"credit","type":typ,
                                                     "bull":bull,"expiry":expiry,"long":long,"short":short,
                                                     "entry_date":d.date().isoformat(),"entry_mark":credit,
