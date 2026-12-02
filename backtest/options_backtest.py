@@ -31,9 +31,16 @@ def load_data(underlying_path: str, options_path: str):
     for df in (u,o):
         df["date"] = pd.to_datetime(df.date).dt.normalize()
     o["expiry"] = pd.to_datetime(o.expiry).dt.normalize()
+    for col in ("open","high","low","close"):
+        u[col]=pd.to_numeric(u[col],errors="coerce").astype("float32")
+        o[col]=pd.to_numeric(o[col],errors="coerce").astype("float32")
+    o["strike"]=pd.to_numeric(o["strike"],errors="coerce").astype("float32")
     u = u.sort_values(["symbol","date"]).drop_duplicates(["symbol","date"], keep=False)
     o = o.sort_values(["symbol","date","expiry","option_type","strike"]).drop_duplicates(
         ["symbol","date","expiry","option_type","strike"], keep=False)
+    u["symbol"]=u.symbol.astype("category")
+    o["symbol"]=o.symbol.astype("category")
+    o["option_type"]=o.option_type.astype("category")
     if u.empty or o.empty: raise ValueError("No usable market data after validation")
     return u, o
 
