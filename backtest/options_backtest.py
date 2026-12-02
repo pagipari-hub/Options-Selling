@@ -239,7 +239,38 @@ def run_backtest(u, o, strategy="both"):
                                                             "pnl_per_share":pnl})
                                                         open_trade=None
                                                 continue
+    # Preserve any position still open at the end of the requested sample.
+    if open_trade:
+        all_rows.append({**open_trade,"exit_date":None,"exit_reason":"open_at_end_of_data",
+                         "exit_spread_mark":None,"pnl_per_share":float("nan")})
     return pd.DataFrame(all_rows)
+
+def summarize_trades(trades):
+    priced=trades.dropna(subset=["pnl_per_share"]).copy() if not trades.empty else trades
+    def stats(frame):
+        values=frame.pnl_per_share.dropna() if not frame.empty else pd.Series(dtype=float)
+        wins=values[values>0]; losses=values[values<0]
+        result={"trades":int(len(frame)),"priced_trades":int(len(values)),
+                "unpriced_or_open_trades":int(len(frame)-len(values))}
+        if len(values):
+            ordered=frame.dropna(subset=["pnl_per_share"]).sort_values("exit_date")
+            equity=ordered.pnl_per_share.cumsum()
+            drawdown=equity-equity.cummax().clip(lower=0)
+            result.update({
+                "win_rate_pct":round(float((values>0).mean()*100),2),
+                "total_pnl_per_share":round(float(values.sum()),4),
+                "avg_pnl_per_share":round(float(values.mean()),4),
+                "max_drawdown_per_share":round(float(drawdown.min()),4),
+                "profit_factor":round(float(wins.sum()/abs(losses.sum())),4) if len(losses) and losses.sum()!=0 else None
+            })
+        return result
+    output={"pnl_unit":"INR per underlying share; not multiplied by exchange lot size",
+            "cost_scope":"3% per option leg, minimum INR 0.20; brokerage, STT, exchange charges and taxes excluded",
+            "overall":stats(trades)}
+    if not trades.empty:
+        output["by_strategy"]={str(name):stats(group) for name,group in trades.groupby("strategy")}
+        output["exit_reasons"]={str(name):int(count) for name,count in trades.exit_reason.value_counts().items()}
+    return output
 
 def main():
     p=argparse.ArgumentParser()
@@ -250,12 +281,9 @@ def main():
     trades=run_backtest(u,o,a.strategy)
     out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
     trades.to_csv(out/"trades.csv",index=False)
-    summary={"trades":len(trades)}
-    if not trades.empty:
-        summary.update({"win_rate_pct":round((trades.pnl_per_share>0).mean()*100,2),
-            "total_pnl_per_share":round(trades.pnl_per_share.sum(),2),
-            "avg_pnl_per_share":round(trades.pnl_per_share.mean(),2)})
-    pd.Series(summary).to_json(out/"summary.json",indent=2)
-    print(pd.Series(summary).to_string())
+    summary=summarize_trades(trades)
+    import json
+    (out/"summary.json").write_text(json.dumps(summary,indent=2))
+    print(json.dumps(summary,indent=2))
 
 if __name__=="__main__": main()
