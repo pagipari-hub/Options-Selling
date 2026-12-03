@@ -10,7 +10,9 @@ ambiguous option marks; it never fabricates premiums.
 from __future__ import annotations
 import argparse
 import calendar
+import hashlib
 from pathlib import Path
+import tempfile
 import pandas as pd
 
 SLIPPAGE_RATE = 0.03
@@ -43,6 +45,114 @@ def load_data(underlying_path: str, options_path: str):
     o["option_type"]=o.option_type.astype("category")
     if u.empty or o.empty: raise ValueError("No usable market data after validation")
     return u, o
+
+
+def load_underlying(underlying_path: str):
+    """Load the comparatively small daily underlying file."""
+    u = pd.read_csv(underlying_path, parse_dates=["date"])
+    u.columns = [c.strip().lower() for c in u.columns]
+    for c in ("date", "symbol", "open", "high", "low", "close"):
+        if c not in u:
+            raise ValueError(f"underlying CSV missing {c}")
+    u["symbol"] = u.symbol.astype(str).str.upper()
+    u["date"] = pd.to_datetime(u.date).dt.normalize()
+    for col in ("open", "high", "low", "close"):
+        u[col] = pd.to_numeric(u[col], errors="coerce").astype("float32")
+    u = u.sort_values(["symbol", "date"]).drop_duplicates(
+        ["symbol", "date"], keep=False
+    )
+    if u.empty:
+        raise ValueError("No usable underlying data after validation")
+    u["symbol"] = u.symbol.astype("category")
+    return u
+
+
+def partition_options_csv(options_path: str, partition_dir: str,
+                          chunksize: int = 250_000):
+    """Stream the large options CSV into per-symbol files using bounded memory.
+
+    Duplicate option keys are removed later within each symbol partition, so
+    duplicates split across input chunks receive the same treatment as the
+    former whole-file loader.
+    """
+    required = {"date", "symbol", "expiry", "option_type", "strike",
+                "open", "high", "low", "close"}
+    header = pd.read_csv(options_path, nrows=0)
+    header.columns = [c.strip().lower() for c in header.columns]
+    missing = sorted(required - set(header.columns))
+    if missing:
+        raise ValueError(f"options CSV missing {', '.join(missing)}")
+    out = Path(partition_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    rows_seen = 0
+    for chunk in pd.read_csv(options_path, chunksize=chunksize,
+                             parse_dates=["date", "expiry"]):
+        chunk.columns = [c.strip().lower() for c in chunk.columns]
+        chunk["symbol"] = chunk.symbol.astype(str).str.upper()
+        chunk["option_type"] = chunk.option_type.astype(str).str.upper().str[0]
+        chunk["date"] = pd.to_datetime(chunk.date).dt.normalize()
+        chunk["expiry"] = pd.to_datetime(chunk.expiry).dt.normalize()
+        for col in ("open", "high", "low", "close", "strike"):
+            chunk[col] = pd.to_numeric(chunk[col], errors="coerce").astype("float32")
+        for symbol, group in chunk.groupby("symbol", sort=False):
+            # Hashing avoids unsafe filenames and collisions from punctuation.
+            filename = hashlib.sha256(symbol.encode("utf-8")).hexdigest() + ".csv"
+            target = out / filename
+            group.to_csv(target, mode="a", header=not target.exists(), index=False)
+            paths[symbol] = str(target)
+        rows_seen += len(chunk)
+        print(f"Partitioned {rows_seen:,} option rows", flush=True)
+    if not paths:
+        raise ValueError("No option rows found in options CSV")
+    return paths
+
+
+def load_symbol_options(path: str):
+    """Load, validate and index only one underlying's option history."""
+    o = pd.read_csv(path, parse_dates=["date", "expiry"])
+    o.columns = [c.strip().lower() for c in o.columns]
+    o["symbol"] = o.symbol.astype(str).str.upper()
+    o["option_type"] = o.option_type.astype(str).str.upper().str[0]
+    o["date"] = pd.to_datetime(o.date).dt.normalize()
+    o["expiry"] = pd.to_datetime(o.expiry).dt.normalize()
+    for col in ("open", "high", "low", "close", "strike"):
+        o[col] = pd.to_numeric(o[col], errors="coerce").astype("float32")
+    o = o.sort_values(["symbol", "date", "expiry", "option_type", "strike"])
+    o = o.drop_duplicates(
+        ["symbol", "date", "expiry", "option_type", "strike"], keep=False
+    )
+    if o.empty:
+        return o
+    o["symbol"] = o.symbol.astype("category")
+    o["option_type"] = o.option_type.astype("category")
+    return o
+
+
+def run_backtest_from_csv(underlying_path: str, options_path: str,
+                          strategy: str = "both", chunksize: int = 250_000):
+    """Run the backtest with bounded option-data memory, one symbol at a time."""
+    u = load_underlying(underlying_path)
+    all_trades = []
+    with tempfile.TemporaryDirectory(prefix="options-backtest-") as temp_dir:
+        partitions = partition_options_csv(options_path, temp_dir, chunksize)
+        symbols = list(u.symbol.astype(str).unique())
+        print(f"Prepared {len(partitions):,} option-symbol partitions; "
+              f"{len(symbols):,} underlying symbols to evaluate", flush=True)
+        for number, symbol in enumerate(symbols, start=1):
+            option_file = partitions.get(symbol)
+            if option_file is None:
+                continue
+            symbol_u = u[u.symbol.astype(str) == symbol].copy()
+            symbol_o = load_symbol_options(option_file)
+            if symbol_o.empty:
+                continue
+            trades = run_backtest(symbol_u, symbol_o, strategy)
+            if not trades.empty:
+                all_trades.append(trades)
+            print(f"Backtested {number:,}/{len(symbols):,}: {symbol}",
+                  flush=True)
+    return pd.concat(all_trades, ignore_index=True) if all_trades else pd.DataFrame()
 
 def indicators(g):
     g = g.sort_values("date").copy()
@@ -277,8 +387,11 @@ def main():
     p.add_argument("--underlying",required=True); p.add_argument("--options",required=True)
     p.add_argument("--strategy",choices=["A","B","both"],default="both")
     p.add_argument("--out",default="backtest-results")
-    a=p.parse_args(); u,o=load_data(a.underlying,a.options)
-    trades=run_backtest(u,o,a.strategy)
+    p.add_argument("--options-chunk-size", type=int, default=250_000)
+    a=p.parse_args()
+    if a.options_chunk_size < 1:
+        p.error("--options-chunk-size must be positive")
+    trades=run_backtest_from_csv(a.underlying,a.options,a.strategy,a.options_chunk_size)
     out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
     trades.to_csv(out/"trades.csv",index=False)
     summary=summarize_trades(trades)
