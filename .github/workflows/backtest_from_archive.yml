@@ -1,11 +1,16 @@
 name: Run Backtest From Archived NSE Data
 
 on:
+  push:
+    branches: ["feature/historical-options-backtest"]
+    paths:
+      - ".github/workflows/backtest_from_archive.yml"
   workflow_dispatch:
     inputs:
       artifact_run_id:
         description: "GitHub Actions run ID that contains the nse-market-data artifact"
         required: true
+        default: "47060718254"
         type: string
       artifact_name:
         description: "Exact artifact name from the selected archive run"
@@ -24,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: options-backtest-${{ inputs.artifact_run_id }}-${{ inputs.strategy }}
+  group: options-backtest-${{ inputs.artifact_run_id || '47060718254' }}-${{ inputs.strategy || 'A' }}
   cancel-in-progress: false
 
 jobs:
@@ -45,8 +50,8 @@ jobs:
       - name: Restore archived NSE market data
         uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.artifact_name }}
-          run-id: ${{ inputs.artifact_run_id }}
+          name: ${{ inputs.artifact_name || 'nse-market-data-2019-01-01-2026-12-01' }}
+          run-id: ${{ inputs.artifact_run_id || '47060718254' }}
           github-token: ${{ github.token }}
           path: nse-data
 
@@ -62,14 +67,14 @@ jobs:
           python backtest/options_backtest.py
           --underlying nse-data/underlying.csv
           --options nse-data/options.csv
-          --strategy "${{ inputs.strategy }}"
+          --strategy "${{ inputs.strategy || 'A' }}"
           --out backtest-results
 
       - name: Upload backtest results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stock-options-backtest-results-${{ inputs.artifact_run_id }}-${{ inputs.strategy }}
+          name: stock-options-backtest-results-${{ inputs.artifact_run_id || '47060718254' }}-${{ inputs.strategy || 'A' }}
           path: backtest-results/
           if-no-files-found: warn
           retention-days: 30
