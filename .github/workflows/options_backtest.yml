@@ -1,11 +1,6 @@
 name: NSE Historical Market Data Archive
 
 on:
-  push:
-    branches: ["feature/historical-options-backtest"]
-    paths:
-      - "backtest/**"
-      - ".github/workflows/options_backtest.yml"
   workflow_dispatch:
     inputs:
       start_date:
