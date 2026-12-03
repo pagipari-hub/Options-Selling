@@ -1,0 +1,70 @@
+name: Run Backtest From Archived NSE Data
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: "GitHub Actions run ID that contains the nse-market-data artifact"
+        required: true
+        type: string
+      strategy:
+        description: "Strategy to test"
+        required: true
+        default: "A"
+        type: choice
+        options: ["A", "B", "both"]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: options-backtest-${{ inputs.artifact_run_id }}-${{ inputs.strategy }}
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install backtest dependencies
+        run: python -m pip install --upgrade pip pandas
+
+      - name: Restore archived NSE market data
+        uses: actions/download-artifact@v4
+        with:
+          name: nse-market-data-2019-01-01-2026-12-01
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+          path: nse-data
+
+      - name: Validate restored dataset
+        run: |
+          test -s nse-data/underlying.csv
+          test -s nse-data/options.csv
+          echo "Archived NSE files restored successfully."
+          ls -lh nse-data/
+
+      - name: Run spread backtest
+        run: >-
+          python backtest/options_backtest.py
+          --underlying nse-data/underlying.csv
+          --options nse-data/options.csv
+          --strategy "${{ inputs.strategy }}"
+          --out backtest-results
+
+      - name: Upload backtest results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-options-backtest-results-${{ inputs.artifact_run_id }}-${{ inputs.strategy }}
+          path: backtest-results/
+          if-no-files-found: warn
+          retention-days: 30
