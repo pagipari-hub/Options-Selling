@@ -51,6 +51,14 @@ jobs:
           --start "$BACKTEST_START_DATE"
           --end "$BACKTEST_END_DATE"
           --out nse-data
+      - name: Back up downloaded NSE market data
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nse-market-data-${{ env.BACKTEST_START_DATE }}-${{ env.BACKTEST_END_DATE }}
+          path: nse-data/
+          if-no-files-found: error
+          retention-days: 30
       - name: Run spread backtest
         run: >-
           python backtest/options_backtest.py
@@ -58,13 +66,11 @@ jobs:
           --options nse-data/options.csv
           --strategy "$BACKTEST_STRATEGY"
           --out backtest-results
-      - name: Upload reproducible data and results
+      - name: Upload backtest results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stock-options-backtest-${{ env.BACKTEST_START_DATE }}-${{ env.BACKTEST_END_DATE }}
-          path: |
-            nse-data/
-            backtest-results/
+          name: stock-options-backtest-results-${{ env.BACKTEST_START_DATE }}-${{ env.BACKTEST_END_DATE }}
+          path: backtest-results/
           if-no-files-found: warn
           retention-days: 30
