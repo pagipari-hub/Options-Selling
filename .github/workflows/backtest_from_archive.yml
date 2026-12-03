@@ -5,6 +5,7 @@ on:
     branches: ["feature/historical-options-backtest"]
     paths:
       - ".github/workflows/backtest_from_archive.yml"
+      - "backtest/options_backtest.py"
   workflow_dispatch:
     inputs:
       artifact_run_id:
