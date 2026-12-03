@@ -1,4 +1,4 @@
-name: Historical Stock Options Backtest
+name: NSE Historical Market Data Archive
 
 on:
   push:
@@ -18,12 +18,6 @@ on:
         required: true
         default: "2026-12-01"
         type: string
-      strategy:
-        description: "Strategy to test"
-        required: true
-        default: "both"
-        type: choice
-        options: ["A", "B", "both"]
 
 permissions:
   contents: read
@@ -31,10 +25,9 @@ permissions:
 env:
   BACKTEST_START_DATE: ${{ inputs.start_date || '2019-01-01' }}
   BACKTEST_END_DATE: ${{ inputs.end_date || '2026-12-01' }}
-  BACKTEST_STRATEGY: ${{ inputs.strategy || 'both' }}
 
 jobs:
-  backtest:
+  archive:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -58,19 +51,4 @@ jobs:
           name: nse-market-data-${{ env.BACKTEST_START_DATE }}-${{ env.BACKTEST_END_DATE }}
           path: nse-data/
           if-no-files-found: error
-          retention-days: 30
-      - name: Run spread backtest
-        run: >-
-          python backtest/options_backtest.py
-          --underlying nse-data/underlying.csv
-          --options nse-data/options.csv
-          --strategy "$BACKTEST_STRATEGY"
-          --out backtest-results
-      - name: Upload backtest results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: stock-options-backtest-results-${{ env.BACKTEST_START_DATE }}-${{ env.BACKTEST_END_DATE }}
-          path: backtest-results/
-          if-no-files-found: warn
           retention-days: 30
