@@ -1,6 +1,6 @@
 import pandas as pd
 import pytest
-from backtest.options_backtest import indicators, slip, monthly_expiry, spread_mark, exit_decision, prepare_options
+from backtest.options_backtest import (indicators, slip, monthly_expiry, spread_mark, exit_decision, prepare_options, partition_options_csv, load_symbol_options)
 
 def test_slippage_floor_and_percentage():
     assert slip(2.0) == 0.20
@@ -54,3 +54,27 @@ def test_credit_stop_has_priority_over_level_break():
              "bull":True,"level":100.0}
     reason, _ = exit_decision(trade, -25.0, 0.0, 99.0, 15, 1)
     assert reason == "stop_loss"
+
+
+
+def test_streaming_partitions_remove_duplicates_across_chunk_boundaries(tmp_path):
+    source = tmp_path / "options.csv"
+    rows = pd.DataFrame([
+        ["2024-01-02", "ABC", "2024-01-25", "CE", 100, 5, 5, 5, 5],
+        ["2024-01-02", "ABC", "2024-01-25", "CE", 100, 5, 5, 5, 5],
+        ["2024-01-02", "ABC", "2024-01-25", "CE", 110, 2, 2, 2, 2],
+        ["2024-01-02", "XYZ", "2024-01-25", "PE", 90, 3, 3, 3, 3],
+    ], columns=["date", "symbol", "expiry", "option_type", "strike",
+                "open", "high", "low", "close"])
+    rows.to_csv(source, index=False)
+
+    partitions = partition_options_csv(str(source), str(tmp_path / "parts"), chunksize=2)
+    abc = load_symbol_options(partitions["ABC"])
+    xyz = load_symbol_options(partitions["XYZ"])
+
+    # Both copies of the duplicate key are removed, even though they straddle
+    # separate CSV chunks. The other ABC strike and XYZ row remain intact.
+    assert len(abc) == 1
+    assert float(abc.iloc[0].strike) == 110
+    assert len(xyz) == 1
+    assert float(xyz.iloc[0].strike) == 90
