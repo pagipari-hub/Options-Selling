@@ -196,7 +196,7 @@ def main() -> None:
         start = pd.to_datetime(underlying["date"]).min().date()
         end = pd.to_datetime(underlying["date"]).max().date()
         print(f"Fetching NSE corporate actions from {start} to {end}", flush=True)
-        actions = fetch_actions(start, end, symbols=underlying['symbol'].dropna().astype(str).str.upper().unique().tolist())
+        actions = fetch_actions(start, end, symbols=sorted({symbol for symbol, _ in eligible}))
     underlying, action_audit = apply_price_adjustments(underlying, actions)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
