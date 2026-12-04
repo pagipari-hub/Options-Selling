@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: python -m pip install pandas pytest requests
+        run: python -m pip install pandas pytest requests pyarrow
       - name: Run RSI strategy unit tests
         run: python -m pytest -q tests/test_stock_rsi_backtest.py
       - name: Restore archived NSE data
