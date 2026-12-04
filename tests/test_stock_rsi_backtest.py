@@ -33,4 +33,4 @@ def test_rsi_average_requires_nine_valid_rsi_observations():
     rsi = pd.Series([50.0] * 8 + [60.0])
     signals = signal_columns(rsi)
     assert pd.isna(signals.rsi_sma9.iloc[7])
-    assert signals.rsi_sma9.iloc[8] == 50.0
+    assert signals.rsi_sma9.iloc[8] == 460.0 / 9.0
