@@ -45,7 +45,7 @@ def build_watchlist(
     as_of: str,
     limit: int = 10,
     min_batch: int = 7,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Return (selected watchlist, full signal/filter audit)."""
     if not 1 <= min_batch <= limit <= 10:
         raise ValueError("Require 1 <= min_batch <= limit <= 10")
@@ -59,6 +59,9 @@ def build_watchlist(
     prices = prices.drop_duplicates(["symbol", "date"]).sort_values(["symbol", "date"])
     if prices.empty:
         raise ValueError("No valid OHLC rows on or before --as-of")
+    latest_market_date = prices.date.max().normalize()
+    if latest_market_date < as_of_date:
+        raise ValueError(f"OHLC data is stale: latest session {latest_market_date.date()} for as-of {as_of_date.date()}")
 
     fno_rows = _normalise_symbols(fno)
     fno_rows["snapshot_date"] = pd.to_datetime(fno_rows["snapshot_date"], errors="coerce")
@@ -129,10 +132,19 @@ def build_watchlist(
         weekly["rsi_sma9"] = weekly.rsi14.rolling(9, min_periods=9).mean()
         weekly["previous_rsi"] = weekly.rsi14.shift(1)
         weekly["previous_rsi_sma9"] = weekly.rsi_sma9.shift(1)
-        completed = weekly[weekly.last_date <= as_of_date]
+        completed = weekly[weekly.last_date <= as_of_date].copy()
         if completed.empty:
             continue
         last = completed.iloc[-1]
+        # A signal is valid only when this symbol has a bar on the market-wide
+        # as-of session. Never calculate from a partial/stale current week.
+        if pd.Timestamp(last.last_date).normalize() != as_of_date:
+            continue
+        if len(completed) < 2:
+            continue
+        previous_week = completed.iloc[-2]
+        if int(last.week.ordinal) - int(previous_week.week.ordinal) != 1:
+            continue
         crossed = (
             pd.notna(last.rsi14) and pd.notna(last.rsi_sma9)
             and pd.notna(last.previous_rsi) and pd.notna(last.previous_rsi_sma9)
@@ -148,6 +160,9 @@ def build_watchlist(
                 "weekly_rsi14": round(float(last.rsi14), 4),
                 "weekly_rsi_sma9": round(float(last.rsi_sma9), 4),
                 "signal_week_low": float(last.low),
+                "stop_week_start": pd.Timestamp(previous_week.first_date).date().isoformat(),
+                "stop_week_end": pd.Timestamp(previous_week.last_date).date().isoformat(),
+                "stop_week_low": float(previous_week.low),
                 "fno_eligible": symbol in fno_symbols,
                 "company_type": type_map.get(symbol, "UNKNOWN"),
                 "is_bank": type_map.get(symbol, "UNKNOWN") in BANK_TYPES,
@@ -157,7 +172,8 @@ def build_watchlist(
 
     columns = [
         "symbol", "signal_week_start", "signal_week_end", "weekly_rsi14",
-        "weekly_rsi_sma9", "signal_week_low", "fno_eligible",
+        "weekly_rsi_sma9", "signal_week_low", "stop_week_start",
+        "stop_week_end", "stop_week_low", "fno_eligible",
         "company_type", "is_bank", "total_borrowings", "debt_free", "selection_status",
     ]
     audit = pd.DataFrame(weekly_parts)
@@ -177,7 +193,7 @@ def build_watchlist(
     selected = audit[audit.selection_status.eq("selected")].copy()
     selected.insert(0, "rank", range(1, len(selected) + 1))
     selected["target_pct"] = 7.0
-    selected["stop_loss_reference"] = "signal_week_low"
+    selected["stop_loss_reference"] = "previous_completed_week_low"
     selected["planned_entry"] = "next_week_first_session_open"
     selected = selected.sort_values("rank").reset_index(drop=True)
     audit = audit.sort_values(["selection_status", "weekly_rsi14"], ascending=[True, False]).reset_index(drop=True)
@@ -216,9 +232,9 @@ def main() -> None:
         "minimum_batch_reached": bool(len(selected) >= args.min_batch),
         "entry": "Next week's first available session open; paper trading only.",
         "target_pct": 7.0,
-        "stop_reference": "Completed signal week's low; if next week's entry opens at/below this level, skip the trade.",
+        "stop_reference": "Previous completed week's low (Week-1); if next week's entry opens at/below this level, skip the trade.",
         "data_requirements": {
-            "OHLC": "Adjusted daily OHLC; dates must include the complete signal week.",
+            "OHLC": "Split/bonus-adjusted daily OHLC; every selected symbol must have a bar on the as-of session, and the signal week must be complete.",
             "FNO": "Snapshot date must be no more than 7 calendar days before --as-of.",
             "fundamentals": "available_date is filing/publication availability date, not financial period end; latest available row per symbol is used. company_type must explicitly classify BANK/BANKS; NBFCs must not be labelled as banks.",
         },
