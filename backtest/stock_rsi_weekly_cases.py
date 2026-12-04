@@ -173,10 +173,7 @@ def run_weekly_trail(
         wg = wg.sort_values("week").reset_index(drop=True)
         dg = daily[daily.symbol.eq(symbol)].sort_values("date").reset_index(drop=True)
         date_to_daily = {pd.Timestamp(d): i for i, d in enumerate(dg.date)}
-        week_to_daily = {
-            week: [j for j, d in enumerate(dg.date) if d.to_period("W-FRI") == week]
-            for week in wg.week
-        }
+        weekly_lows = dict(zip(wg.week, wg.low))
         i = 1
         while i < len(wg):
             signal = wg.iloc[i - 1]
@@ -207,7 +204,7 @@ def run_weekly_trail(
                     prev_date = pd.Timestamp(dg.iloc[k - 1].date)
                     if prev_date.to_period("W-FRI") != week_key and activated:
                         prev_week = prev_date.to_period("W-FRI")
-                        prev_low = float(wg.loc[wg.week.eq(prev_week), "low"].iloc[0])
+                        prev_low = float(weekly_lows[prev_week])
                         stop = max(stop, prev_low)
                 fill = _stop_fill(day, stop)
                 if fill is not None:
