@@ -1,6 +1,12 @@
 name: Weekly RSI Debt-Free F&O Paper Watchlist
 
 on:
+  push:
+    branches: ["feature/historical-options-backtest"]
+    paths:
+      - "paper_watchlist.py"
+      - "tests/test_paper_watchlist.py"
+      - ".github/workflows/weekly-rsi-paper-watchlist.yml"
   workflow_dispatch:
     inputs:
       as_of:
@@ -17,7 +23,23 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/historical-options-backtest
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: python -m pip install pandas pytest requests
+      - name: Run watchlist tests
+        run: python -m pytest -q tests/test_paper_watchlist.py
+
   build-watchlist:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,14 +50,12 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: python -m pip install pandas pytest requests
+        run: python -m pip install pandas requests
       - name: Validate input snapshots
         run: |
           test -s data/adjusted_daily_ohlc.csv
           test -s data/fno_universe.csv
           test -s data/fundamentals.csv
-      - name: Run unit tests
-        run: python -m pytest -q tests/test_paper_watchlist.py
       - name: Build weekly paper watchlist
         run: |
           python paper_watchlist.py \
@@ -45,7 +65,7 @@ jobs:
             --as-of "${{ inputs.as_of }}" \
             --limit "${{ inputs.limit }}" \
             --out paper-watchlist
-      - name: Upload watchlist and audit
+      - name: Upload watchlist, full universe and audit
         uses: actions/upload-artifact@v4
         with:
           name: weekly-rsi-debt-free-fno-watchlist-${{ inputs.as_of }}
