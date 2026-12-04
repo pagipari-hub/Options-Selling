@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build a weekly paper-trading watchlist from point-in-time NSE inputs.
 
-Selection: current F&O membership + strictly zero total borrowings +
-a fresh weekly RSI(14)/RSI-SMA(9) bullish cross with RSI > 60.
+Selection: current F&O membership + (bank exemption OR strictly zero
+total borrowings) + a fresh weekly RSI(14)/RSI-SMA(9) bullish cross with RSI > 60.
+Banks are included regardless of borrowings; NBFCs remain non-banks.
 Ranks qualifying stocks by RSI strength and returns at most 10. It never
 pads the list: fewer than 7 valid signals means fewer than 7 selections.
 No orders are placed.
@@ -19,7 +20,8 @@ from backtest.stock_rsi_backtest import rsi_wilder
 
 REQUIRED_OHLC = {"date", "symbol", "open", "high", "low", "close"}
 REQUIRED_FNO = {"symbol", "snapshot_date"}
-REQUIRED_FUNDAMENTALS = {"symbol", "available_date", "total_borrowings"}
+REQUIRED_FUNDAMENTALS = {"symbol", "available_date", "total_borrowings", "company_type"}
+BANK_TYPES = {"BANK", "BANKS"}
 
 
 def _read_csv(path: str, required: set[str]) -> pd.DataFrame:
@@ -72,14 +74,19 @@ def build_watchlist(
     fin = _normalise_symbols(fundamentals)
     fin["available_date"] = pd.to_datetime(fin["available_date"], errors="coerce")
     fin["total_borrowings"] = pd.to_numeric(fin["total_borrowings"], errors="coerce")
-    fin = fin.dropna(subset=["available_date", "total_borrowings"])
+    fin["company_type"] = fin["company_type"].astype(str).str.strip().str.upper()
+    fin = fin.dropna(subset=["available_date"])
     fin = fin[fin.available_date <= as_of_date].sort_values("available_date")
     fin = fin.drop_duplicates("symbol", keep="last")
     debt_map = fin.set_index("symbol")["total_borrowings"].to_dict()
+    type_map = fin.set_index("symbol")["company_type"].to_dict()
     available_map = fin.set_index("symbol")["available_date"].to_dict()
     universe_rows = []
     for symbol in sorted(fno_symbols):
         borrowings = debt_map.get(symbol)
+        company_type = type_map.get(symbol, "UNKNOWN")
+        is_bank = company_type in BANK_TYPES
+        is_debt_free = pd.notna(borrowings) and borrowings == 0
         universe_rows.append({
             "symbol": symbol,
             "fno_snapshot_date": latest_fno_date.date().isoformat(),
@@ -87,11 +94,20 @@ def build_watchlist(
                 pd.Timestamp(available_map[symbol]).date().isoformat()
                 if symbol in available_map else None
             ),
+            "company_type": company_type,
             "total_borrowings": borrowings,
-            "debt_free": borrowings == 0,
+            "is_bank": is_bank,
+            "debt_free": bool(is_debt_free),
+            "debt_filter_status": (
+                "bank_exempt" if is_bank
+                else "eligible_zero_borrowings" if is_debt_free
+                else "missing_fundamentals" if symbol not in debt_map or pd.isna(borrowings)
+                else "has_borrowings"
+            ),
             "universe_status": (
-                "eligible" if borrowings == 0
-                else "missing_fundamentals" if borrowings is None or pd.isna(borrowings)
+                "eligible_bank_exempt" if is_bank
+                else "eligible" if is_debt_free
+                else "missing_fundamentals" if symbol not in debt_map or pd.isna(borrowings)
                 else "has_borrowings"
             ),
         })
@@ -133,14 +149,16 @@ def build_watchlist(
                 "weekly_rsi_sma9": round(float(last.rsi_sma9), 4),
                 "signal_week_low": float(last.low),
                 "fno_eligible": symbol in fno_symbols,
+                "company_type": type_map.get(symbol, "UNKNOWN"),
+                "is_bank": type_map.get(symbol, "UNKNOWN") in BANK_TYPES,
                 "total_borrowings": debt_map.get(symbol),
-                "debt_free": debt_map.get(symbol) == 0,
+                "debt_free": pd.notna(debt_map.get(symbol)) and debt_map.get(symbol) == 0,
             })
 
     columns = [
         "symbol", "signal_week_start", "signal_week_end", "weekly_rsi14",
         "weekly_rsi_sma9", "signal_week_low", "fno_eligible",
-        "total_borrowings", "debt_free", "selection_status",
+        "company_type", "is_bank", "total_borrowings", "debt_free", "selection_status",
     ]
     audit = pd.DataFrame(weekly_parts)
     if audit.empty:
@@ -149,9 +167,10 @@ def build_watchlist(
 
     audit["selection_status"] = "excluded"
     audit.loc[~audit.fno_eligible, "selection_status"] = "not_current_fno"
-    audit.loc[audit.fno_eligible & audit.total_borrowings.isna(), "selection_status"] = "missing_fundamentals"
-    audit.loc[audit.fno_eligible & audit.total_borrowings.notna() & ~audit.debt_free, "selection_status"] = "has_borrowings"
-    valid = audit[audit.fno_eligible & audit.debt_free].copy()
+    audit.loc[audit.fno_eligible & ~audit.is_bank & audit.total_borrowings.isna(), "selection_status"] = "missing_fundamentals"
+    audit.loc[audit.fno_eligible & ~audit.is_bank & audit.total_borrowings.notna() & ~audit.debt_free, "selection_status"] = "has_borrowings"
+    audit.loc[audit.fno_eligible & audit.is_bank, "selection_status"] = "bank_exempt"
+    valid = audit[audit.fno_eligible & (audit.is_bank | audit.debt_free)].copy()
     valid = valid.sort_values(["weekly_rsi14", "symbol"], ascending=[False, True])
     selected_symbols = set(valid.head(limit).symbol)
     audit.loc[audit.symbol.isin(selected_symbols), "selection_status"] = "selected"
@@ -190,7 +209,7 @@ def main() -> None:
     summary = {
         "as_of": args.as_of,
         "strategy": "Weekly Wilder RSI(14) crosses above its 9-week SMA from below; RSI strictly >60.",
-        "universe": "Point-in-time F&O members with exactly zero reported total borrowings.",
+        "universe": "Point-in-time F&O members; all banks are exempt from the zero-borrowings filter, while non-banks require exactly zero reported total borrowings. NBFCs are treated as non-banks.",
         "ranking": "Highest weekly RSI first; alphabetical tie-break.",
         "batch_policy": f"Select up to {args.limit}; never pad to {args.min_batch}.",
         "selected_count": int(len(selected)),
@@ -201,7 +220,7 @@ def main() -> None:
         "data_requirements": {
             "OHLC": "Adjusted daily OHLC; dates must include the complete signal week.",
             "FNO": "Snapshot date must be no more than 7 calendar days before --as-of.",
-            "fundamentals": "available_date is filing/publication availability date, not financial period end; latest available row per symbol is used.",
+            "fundamentals": "available_date is filing/publication availability date, not financial period end; latest available row per symbol is used. company_type must explicitly classify BANK/BANKS; NBFCs must not be labelled as banks.",
         },
         "results": selected.to_dict(orient="records"),
     }
