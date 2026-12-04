@@ -23,16 +23,20 @@ def rsi_wilder(close: pd.Series, period: int = 14) -> pd.Series:
     return rsi
 
 
+def signal_columns(rsi: pd.Series) -> pd.DataFrame:
+    average = rsi.rolling(9, min_periods=9).mean()
+    entry = (rsi > average) & (rsi.shift(1) <= average.shift(1))
+    # "Drops below 65" means a genuine downward cross, not simply being below 65.
+    exit_ = (rsi < 65) & (rsi.shift(1) >= 65)
+    return pd.DataFrame({"rsi_sma9": average, "entry_signal": entry,
+                         "exit_signal": exit_})
+
+
 def add_signals(frame: pd.DataFrame) -> pd.DataFrame:
     g = frame.sort_values("date").copy()
     g["rsi14"] = rsi_wilder(g["close"].astype(float), 14)
-    g["rsi_sma9"] = g["rsi14"].rolling(9, min_periods=9).mean()
-    g["entry_signal"] = (
-        (g["rsi14"] > g["rsi_sma9"])
-        & (g["rsi14"].shift(1) <= g["rsi_sma9"].shift(1))
-    )
-    # "Drops below 65" means a genuine downward cross, not simply being below 65.
-    g["exit_signal"] = (g["rsi14"] < 65) & (g["rsi14"].shift(1) >= 65)
+    signals = signal_columns(g["rsi14"])
+    g[signals.columns] = signals
     return g.reset_index(drop=True)
 
 
