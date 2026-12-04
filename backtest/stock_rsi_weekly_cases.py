@@ -249,6 +249,9 @@ def run_weekly_trail(
 
 def summarize_case(trades: pd.DataFrame, case_name: str) -> dict:
     closed = trades[trades.status.eq("closed")] if not trades.empty else trades
+    eligible_trades = trades[trades.eligible_for_summary.astype(bool)] if (
+        not trades.empty and "eligible_for_summary" in trades.columns
+    ) else trades
     clean = closed[closed.eligible_for_summary.astype(bool)] if (
         not closed.empty and "eligible_for_summary" in closed.columns
     ) else closed
@@ -257,9 +260,11 @@ def summarize_case(trades: pd.DataFrame, case_name: str) -> dict:
     summary = {
         "case": case_name,
         "total_trades": int(len(trades)),
+        "eligible_trades_including_open": int(len(eligible_trades)),
         "closed_trades": int(len(closed)),
         "closed_excluded_corporate_action_review": int(len(closed) - len(clean)),
         "open_at_end": int((trades.status == "open_at_end_of_data").sum()) if not trades.empty else 0,
+        "open_at_end_eligible": int((eligible_trades.status == "open_at_end_of_data").sum()) if not eligible_trades.empty else 0,
         "win_rate_pct": round(float((returns > 0).mean() * 100), 2) if len(returns) else None,
         "average_return_pct": round(float(returns.mean()), 4) if len(returns) else None,
         "median_return_pct": round(float(returns.median()), 4) if len(returns) else None,
@@ -269,12 +274,15 @@ def summarize_case(trades: pd.DataFrame, case_name: str) -> dict:
         "non_compounded_sum_of_trade_returns_pct": round(float(returns.sum()), 4) if len(returns) else None,
     }
     if "target_pct" in trades.columns and not trades.empty:
-        summary["target_hits"] = int(clean.exit_reason.isin(["TARGET", "TARGET_GAP"]).sum()) if not clean.empty else 0
-        summary["target_hit_rate_pct_of_closed"] = round(
+        summary["target_hits"] = int(eligible_trades.exit_reason.isin(["TARGET", "TARGET_GAP"]).sum()) if not eligible_trades.empty else 0
+        summary["target_hit_rate_pct_of_eligible_trades"] = round(
+            summary["target_hits"] / len(eligible_trades) * 100, 2
+        ) if len(eligible_trades) else None
+        summary["target_hit_rate_pct_of_closed_eligible_trades"] = round(
             summary["target_hits"] / len(clean) * 100, 2
         ) if len(clean) else None
     if "trail_activated" in trades.columns and not trades.empty:
-        summary["trail_activations"] = int(trades.trail_activated.fillna(False).astype(bool).sum())
+        summary["trail_activations"] = int(eligible_trades.trail_activated.fillna(False).astype(bool).sum()) if not eligible_trades.empty else 0
         summary["initial_stop_exits"] = int((clean.exit_reason == "INITIAL_PREVIOUS_WEEK_LOW").sum()) if not clean.empty else 0
         summary["trailing_stop_exits"] = int((clean.exit_reason == "TRAILING_WEEKLY_LOW").sum()) if not clean.empty else 0
     if not clean.empty:
