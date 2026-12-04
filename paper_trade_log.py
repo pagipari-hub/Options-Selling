@@ -117,6 +117,9 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
             planned_entry, None, None, CAPITAL_PER_TRADE,
             None, None, None, None, None, None, None, None, None, None, None,
             None, None, None, None, None, None, None,
+            row.get("sector_source_status", "not_checked"),
+            row.get("company_type", "UNKNOWN"),
+            row.get("total_borrowings"),
         ])
 
     # Formula columns are intentionally calculated in Excel so manual entry
