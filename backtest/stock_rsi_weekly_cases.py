@@ -84,12 +84,20 @@ def run_fixed_target(
     weekly: pd.DataFrame,
     eligible: set[tuple[str, str]],
     target_pct: float,
+    daily_by_symbol: dict[str, pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     rows: list[dict] = []
     target_fraction = target_pct / 100.0
+    if daily_by_symbol is None:
+        daily_by_symbol = {
+            symbol: group.reset_index(drop=True)
+            for symbol, group in daily.groupby("symbol", sort=False)
+        }
     for symbol, wg in weekly.groupby("symbol", sort=False):
         wg = wg.sort_values("week").reset_index(drop=True)
-        dg = daily[daily.symbol.eq(symbol)].sort_values("date").reset_index(drop=True)
+        dg = daily_by_symbol.get(symbol)
+        if dg is None:
+            continue
         date_to_daily = {pd.Timestamp(d): i for i, d in enumerate(dg.date)}
         i = 0
         while i < len(wg) - 1:
@@ -163,11 +171,19 @@ def run_weekly_trail(
     daily: pd.DataFrame,
     weekly: pd.DataFrame,
     eligible: set[tuple[str, str]],
+    daily_by_symbol: dict[str, pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     rows: list[dict] = []
+    if daily_by_symbol is None:
+        daily_by_symbol = {
+            symbol: group.reset_index(drop=True)
+            for symbol, group in daily.groupby("symbol", sort=False)
+        }
     for symbol, wg in weekly.groupby("symbol", sort=False):
         wg = wg.sort_values("week").reset_index(drop=True)
-        dg = daily[daily.symbol.eq(symbol)].sort_values("date").reset_index(drop=True)
+        dg = daily_by_symbol.get(symbol)
+        if dg is None:
+            continue
         date_to_daily = {pd.Timestamp(d): i for i, d in enumerate(dg.date)}
         weekly_lows = dict(zip(wg.week, wg.low))
         i = 1
@@ -351,11 +367,15 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     all_cases: list[dict] = []
+    daily_by_symbol = {
+        symbol: group.reset_index(drop=True)
+        for symbol, group in daily.groupby("symbol", sort=False)
+    }
     scenarios = [
-        ("fixed_5pct", run_fixed_target(daily, weekly, eligible, 5.0)),
-        ("fixed_10pct", run_fixed_target(daily, weekly, eligible, 10.0)),
-        ("fixed_20pct", run_fixed_target(daily, weekly, eligible, 20.0)),
-        ("weekly_low_trail_after_2pct", run_weekly_trail(daily, weekly, eligible)),
+        ("fixed_5pct", run_fixed_target(daily, weekly, eligible, 5.0, daily_by_symbol)),
+        ("fixed_10pct", run_fixed_target(daily, weekly, eligible, 10.0, daily_by_symbol)),
+        ("fixed_20pct", run_fixed_target(daily, weekly, eligible, 20.0, daily_by_symbol)),
+        ("weekly_low_trail_after_2pct", run_weekly_trail(daily, weekly, eligible, daily_by_symbol)),
     ]
     data_end = daily.date.max()
     for name, trades in scenarios:
