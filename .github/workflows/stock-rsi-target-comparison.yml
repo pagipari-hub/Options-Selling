@@ -34,7 +34,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: nse-market-data-2019-01-01-2026-12-01
-          run-id: ${{ inputs.artifact_run_id }}
+          run-id: ${{ inputs.artifact_run_id || '47060718254' }}
           github-token: ${{ github.token }}
           path: nse-data
       - name: Validate archived data
