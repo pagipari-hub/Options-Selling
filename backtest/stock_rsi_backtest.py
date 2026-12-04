@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from backtest.nse_corporate_actions import apply_price_adjustments, fetch_actions
+
 
 def rsi_wilder(close: pd.Series, period: int = 14) -> pd.Series:
     delta = close.diff()
@@ -52,8 +54,8 @@ def load_fno_eligibility(options_path: str, chunksize: int = 500_000) -> set[tup
     return eligible
 
 
-def run_backtest(underlying_path: str, eligible: set[tuple[str, str]]) -> pd.DataFrame:
-    underlying = pd.read_csv(underlying_path, parse_dates=["date"])
+def run_backtest_from_frame(underlying: pd.DataFrame, eligible: set[tuple[str, str]]) -> pd.DataFrame:
+    underlying = underlying.copy()
     required = {"date", "symbol", "open", "high", "low", "close"}
     missing = required.difference(underlying.columns)
     if missing:
@@ -62,6 +64,10 @@ def run_backtest(underlying_path: str, eligible: set[tuple[str, str]]) -> pd.Dat
     for col in ("open", "high", "low", "close"):
         underlying[col] = pd.to_numeric(underlying[col], errors="coerce")
     underlying = underlying.dropna(subset=["date", "symbol", "open", "close"])
+    if "adj_close" in underlying.columns:
+        underlying["close"] = pd.to_numeric(underlying["adj_close"], errors="coerce")
+    if "adj_open" in underlying.columns:
+        underlying["open"] = pd.to_numeric(underlying["adj_open"], errors="coerce")
     underlying = underlying.drop_duplicates(["symbol", "date"]).sort_values(["symbol", "date"])
 
     trades: list[dict] = []
@@ -169,14 +175,34 @@ def main() -> None:
     parser.add_argument("--options", required=True)
     parser.add_argument("--out", default="stock-rsi-results")
     parser.add_argument("--options-chunk-size", type=int, default=500_000)
+    parser.add_argument("--actions", help="NSE corporate-actions CSV; if omitted, fetch from NSE")
+    parser.add_argument("--no-fetch-actions", action="store_true",
+                        help="Require --actions and do not call the NSE endpoint")
     args = parser.parse_args()
     if args.options_chunk_size < 1:
         parser.error("--options-chunk-size must be positive")
     eligible = load_fno_eligibility(args.options, args.options_chunk_size)
     print(f"Loaded {len(eligible):,} date-specific F&O symbol memberships", flush=True)
-    trades = run_backtest(args.underlying, eligible)
+    underlying = pd.read_csv(args.underlying, parse_dates=["date"])
+    if args.actions:
+        actions = pd.read_csv(args.actions)
+        actions["ex_date"] = pd.to_datetime(actions["ex_date"], errors="coerce")
+    elif args.no_fetch_actions:
+        parser.error("--no-fetch-actions requires --actions")
+    else:
+        start = pd.to_datetime(underlying["date"]).min().date()
+        end = pd.to_datetime(underlying["date"]).max().date()
+        print(f"Fetching NSE corporate actions from {start} to {end}", flush=True)
+        actions = fetch_actions(start, end)
+    underlying, action_audit = apply_price_adjustments(underlying, actions)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    action_audit.to_csv(out / "corporate_actions_audit.csv", index=False)
+    review = action_audit[action_audit["parse_status"].eq("action wording requires manual review")]
+    review.to_csv(out / "corporate_actions_manual_review.csv", index=False)
+    underlying.to_csv(out / "underlying_adjusted.csv", index=False)
+    print(f"Corporate actions fetched: {len(action_audit):,}; manual review: {len(review):,}", flush=True)
+    trades = run_backtest_from_frame(underlying, eligible)
     trades.to_csv(out / "trades.csv", index=False)
     summary = summarize(trades)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
