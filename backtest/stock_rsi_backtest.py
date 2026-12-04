@@ -30,12 +30,12 @@ def rsi_wilder(close: pd.Series, period: int = 14) -> pd.Series:
 
 def signal_columns(rsi: pd.Series) -> pd.DataFrame:
     average = rsi.rolling(9, min_periods=9).mean()
-    # Entry requires BOTH a fresh cross above the 9-day RSI average and RSI strictly above 60.\n    entry = (rsi > average) & (rsi.shift(1) <= average.shift(1)) & (rsi > 60)
+    # Entry requires BOTH a fresh cross above the 9-day RSI average and RSI strictly above 60.
+    entry = (rsi > average) & (rsi.shift(1) <= average.shift(1)) & (rsi > 60)
     # "Drops below 65" means a genuine downward cross, not simply being below 65.
     exit_ = (rsi < 65) & (rsi.shift(1) >= 65)
     return pd.DataFrame({"rsi_sma9": average, "entry_signal": entry,
                          "exit_signal": exit_})
-
 
 def add_signals(frame: pd.DataFrame) -> pd.DataFrame:
     g = frame.sort_values("date").copy()
