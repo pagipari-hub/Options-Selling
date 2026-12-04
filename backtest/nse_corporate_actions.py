@@ -21,10 +21,10 @@ HEADERS = {
     "Referer": "https://www.nseindia.com/",
 }
 
-BONUS_RE = re.compile(r"bonus\\s+(\\d+)\\s*:\\s*(\\d+)", re.I)
+BONUS_RE = re.compile(r"bonus\s+(\d+)\s*:\s*(\d+)", re.I)
 FACE_VALUE_RE = re.compile(
-    r"face\\s+value.*?rs\\.?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:/-)?"
-    r".*?(?:to|into).*?rs\\.?\\s*(\\d+(?:\\.\\d+)?)",
+    r"face\s+value.*?rs\.?\s*(\d+(?:\.\d+)?)\s*(?:/-)?"
+    r".*?(?:to|into).*?rs\.?\s*(\d+(?:\.\d+)?)",
     re.I | re.S,
 )
 
