@@ -22,7 +22,7 @@ Weekly candles are formed from NSE daily sessions grouped into Monday-Friday wee
 3. **Fixed 20%** — same execution rule at entry price × 1.20. No stop-loss and no RSI fallback.
 4. **Weekly-low trailing stop** — initial stop is the low of the completed signal week immediately preceding entry (the prior weekly candle). Once a daily high first reaches +2% from entry, activate trailing. At the start of each subsequent week, raise the stop to the prior completed week's low, but never lower it. There is no fixed profit target.
 
-For stop exits, if the session opens below the active stop, fill at the open; otherwise, if the session low touches the stop, fill at the stop. The active stop is checked before the +2% activation condition on each daily bar. Daily OHLC cannot reveal the order of intraday events, so this is the conservative convention when an already-active stop and a threshold occur in the same session.
+If the next week's entry open is at or below the initial stop, skip the signal because the stop was already breached before an entry could be made. Record it separately from executed trades. For subsequent stop exits, if the session opens below the active stop, fill at the open; otherwise, if the session low touches the stop, fill at the stop. The active stop is checked before the +2% activation condition on each daily bar. Daily OHLC cannot reveal the order of intraday events, so this is the conservative convention when an already-active stop and a threshold occur in the same session.
 
 A weekly low becomes an active trailing stop only from the next week's first session. The current, incomplete week's low is never used as a stop during that same week.
 
