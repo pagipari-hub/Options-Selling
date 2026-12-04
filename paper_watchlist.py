@@ -76,6 +76,26 @@ def build_watchlist(
     fin = fin[fin.available_date <= as_of_date].sort_values("available_date")
     fin = fin.drop_duplicates("symbol", keep="last")
     debt_map = fin.set_index("symbol")["total_borrowings"].to_dict()
+    available_map = fin.set_index("symbol")["available_date"].to_dict()
+    universe_rows = []
+    for symbol in sorted(fno_symbols):
+        borrowings = debt_map.get(symbol)
+        universe_rows.append({
+            "symbol": symbol,
+            "fno_snapshot_date": latest_fno_date.date().isoformat(),
+            "fundamentals_available_date": (
+                pd.Timestamp(available_map[symbol]).date().isoformat()
+                if symbol in available_map else None
+            ),
+            "total_borrowings": borrowings,
+            "debt_free": borrowings == 0,
+            "universe_status": (
+                "eligible" if borrowings == 0
+                else "missing_fundamentals" if borrowings is None or pd.isna(borrowings)
+                else "has_borrowings"
+            ),
+        })
+    eligible_universe = pd.DataFrame(universe_rows)
 
     weekly_parts = []
     for symbol, group in prices.groupby("symbol", sort=True):
@@ -125,7 +145,7 @@ def build_watchlist(
     audit = pd.DataFrame(weekly_parts)
     if audit.empty:
         audit = pd.DataFrame(columns=columns)
-        return audit.copy(), audit
+        return audit.copy(), audit, eligible_universe
 
     audit["selection_status"] = "excluded"
     audit.loc[~audit.fno_eligible, "selection_status"] = "not_current_fno"
@@ -142,7 +162,7 @@ def build_watchlist(
     selected["planned_entry"] = "next_week_first_session_open"
     selected = selected.sort_values("rank").reset_index(drop=True)
     audit = audit.sort_values(["selection_status", "weekly_rsi14"], ascending=[True, False]).reset_index(drop=True)
-    return selected, audit
+    return selected, audit, eligible_universe
 
 
 def main() -> None:
@@ -156,7 +176,7 @@ def main() -> None:
     parser.add_argument("--out", default="paper-watchlist")
     args = parser.parse_args()
 
-    selected, audit = build_watchlist(
+    selected, audit, eligible_universe = build_watchlist(
         _read_csv(args.ohlc, REQUIRED_OHLC),
         _read_csv(args.fno, REQUIRED_FNO),
         _read_csv(args.fundamentals, REQUIRED_FUNDAMENTALS),
@@ -165,6 +185,7 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     selected.to_csv(out / "selected_watchlist.csv", index=False)
+    eligible_universe.to_csv(out / "eligible_stock_universe.csv", index=False)
     audit.to_csv(out / "signal_universe_audit.csv", index=False)
     summary = {
         "as_of": args.as_of,
