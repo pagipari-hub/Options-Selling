@@ -15,6 +15,10 @@ on:
         default: "47060718254"
         type: string
 
+concurrency:
+  group: weekly-rsi-four-cases-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   actions: read
   contents: read
