@@ -46,7 +46,7 @@ def test_rejects_nonzero_borrowings():
 def test_rejects_future_fundamental_information():
     ohlc, fno, fundamentals = make_inputs()
     fundamentals.loc[0, "available_date"] = "2025-09-06"
-    selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
     assert universe.iloc[0].universe_status == "missing_fundamentals"
 
