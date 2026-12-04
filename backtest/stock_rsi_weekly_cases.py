@@ -230,7 +230,9 @@ def run_weekly_trail(
                 exit_week = dg.iloc[exit_idx].date.to_period("W-FRI")
                 # Revisit the exit week: its close can generate the next entry.
                 same_week = wg.index[wg.week.eq(exit_week)]
-                next_week_idx = int(same_week[0]) if len(same_week) else len(wg)
+                # Here i tracks the entry-week row, so the next entry week
+                # is one row after the exit week's close.
+                next_week_idx = int(same_week[0]) + 1 if len(same_week) else len(wg)
             rows.append({
                 "case": "WEEKLY_LOW_TRAIL_AFTER_2_PCT",
                 "symbol": symbol,
