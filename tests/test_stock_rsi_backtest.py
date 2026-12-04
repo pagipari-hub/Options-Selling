@@ -34,3 +34,60 @@ def test_rsi_average_requires_nine_valid_rsi_observations():
     signals = signal_columns(rsi)
     assert pd.isna(signals.rsi_sma9.iloc[7])
     assert signals.rsi_sma9.iloc[8] == 460.0 / 9.0
+
+
+from backtest.nse_corporate_actions import apply_price_adjustments, parse_action_factor
+
+
+def test_parse_bonus_ratio():
+    kind, factor, _ = parse_action_factor("Bonus 1:1")
+    assert kind == "bonus"
+    assert factor == 2.0
+
+
+def test_parse_split_face_value():
+    kind, factor, _ = parse_action_factor("Sub-division of equity shares from face value Rs. 10/- to Rs. 2/-")
+    assert kind == "split"
+    assert factor == 5.0
+
+
+def test_parse_consolidation_face_value():
+    kind, factor, _ = parse_action_factor("Consolidation from face value Rs. 2/- to Rs. 10/-")
+    assert kind == "consolidation"
+    assert factor == 0.2
+
+
+def test_apply_action_only_to_pre_ex_date_rows_and_preserve_raw_prices():
+    prices = pd.DataFrame({
+        "date": pd.to_datetime(["2020-01-01", "2020-02-01", "2020-03-01"]),
+        "symbol": ["ABC"] * 3,
+        "open": [100.0, 50.0, 50.0],
+        "high": [110.0, 55.0, 55.0],
+        "low": [90.0, 45.0, 45.0],
+        "close": [100.0, 50.0, 50.0],
+    })
+    actions = pd.DataFrame([{
+        "symbol": "ABC", "series": "EQ", "ex_date": pd.Timestamp("2020-02-01"),
+        "action_type": "split", "share_factor": 2.0, "parse_status": "parsed",
+    }])
+    adjusted, _ = apply_price_adjustments(prices, actions)
+    assert adjusted["close"].tolist() == [100.0, 50.0, 50.0]
+    assert adjusted["adj_close"].tolist() == [50.0, 50.0, 50.0]
+    assert adjusted["adj_open"].tolist() == [50.0, 50.0, 50.0]
+
+
+def test_multiple_actions_compound():
+    prices = pd.DataFrame({
+        "date": pd.to_datetime(["2019-01-01", "2020-01-01", "2021-01-01"]),
+        "symbol": ["ABC"] * 3,
+        "open": [100.0, 100.0, 100.0], "high": [100.0] * 3,
+        "low": [100.0] * 3, "close": [100.0] * 3,
+    })
+    actions = pd.DataFrame([
+        {"symbol": "ABC", "series": "EQ", "ex_date": pd.Timestamp("2020-01-01"),
+         "action_type": "split", "share_factor": 2.0, "parse_status": "parsed"},
+        {"symbol": "ABC", "series": "EQ", "ex_date": pd.Timestamp("2021-01-01"),
+         "action_type": "bonus", "share_factor": 2.0, "parse_status": "parsed"},
+    ])
+    adjusted, _ = apply_price_adjustments(prices, actions)
+    assert adjusted["adj_close"].tolist() == [25.0, 50.0, 100.0]
