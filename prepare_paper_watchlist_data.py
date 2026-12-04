@@ -44,7 +44,10 @@ def _parse_nse_date(value: object) -> pd.Timestamp | None:
 
 def classify_company(company_name: str) -> str:
     """NSE issuer-name classification: bank names contain 'BANK'; NBFCs do not."""
-    return "BANK" if "BANK" in str(company_name).upper() else "NON_BANK"
+    name = str(company_name or "").strip().upper()
+    if not name:
+        return "UNKNOWN"
+    return "BANK" if "BANK" in name else "NON_BANK"
 
 
 def extract_total_borrowings(xml_text: str) -> tuple[float | None, str, str]:
@@ -185,39 +188,49 @@ def download_market_inputs(as_of: date, archive_underlying: str, out: Path) -> t
     return fno_symbols, combined
 
 
-def fetch_integrated_filings(session: requests.Session, as_of: date) -> list[dict]:
-    params = {
-        "index": "equities",
-        "symbol": "",
-        "issuer": "",
-        "period_ended": "all",
-        "type": "Integrated Filing- Financials",
-        "from_date": "01-01-2025",
-        "to_date": as_of.strftime("%d-%m-%Y"),
-        "page": 1,
-        "size": 100,
-    }
+def fetch_integrated_filings(
+    session: requests.Session, as_of: date, symbols: set[str], company_names: pd.DataFrame
+) -> list[dict]:
+    """Fetch filings only for the current stock-option universe (not all NSE issuers)."""
+    name_map = company_names.set_index("symbol").company_name.to_dict()
     rows: list[dict] = []
-    page = 1
-    total = None
-    while total is None or len(rows) < total:
-        params["page"] = page
-        response = session.get(NSE_API, params=params, headers={"Referer": FILING_REFERER}, timeout=60)
+    for symbol in sorted(symbols):
+        params = {
+            "index": "equities",
+            "symbol": symbol,
+            "issuer": name_map.get(symbol, ""),
+            "period_ended": "all",
+            "type": "Integrated Filing- Financials",
+            "from_date": "01-01-2025",
+            "to_date": as_of.strftime("%d-%m-%Y"),
+            "page": 1,
+            "size": 100,
+        }
+        response = session.get(
+            NSE_API, params=params,
+            headers={"Referer": FILING_REFERER}, timeout=60,
+        )
         response.raise_for_status()
         try:
             payload = response.json()
         except ValueError as exc:
-            raise RuntimeError(f"NSE Integrated Filing endpoint returned non-JSON (HTTP {response.status_code})") from exc
+            raise RuntimeError(
+                f"NSE Integrated Filing endpoint returned non-JSON for {symbol} "
+                f"(HTTP {response.status_code})"
+            ) from exc
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-            raise RuntimeError(f"Unexpected NSE Integrated Filing response: {str(payload)[:500]}")
+            raise RuntimeError(
+                f"Unexpected NSE Integrated Filing response for {symbol}: {str(payload)[:500]}"
+            )
         batch = payload["data"]
         rows.extend(batch)
-        total = int(payload.get("totalCount", len(rows)))
-        if not batch or len(batch) < params["size"]:
-            break
-        page += 1
+        total = int(payload.get("totalCount", len(batch)))
+        if len(batch) < total:
+            # A stock with more than 100 filings since 2025 is unusual. Do not
+            # silently use an incomplete filing history.
+            raise RuntimeError(f"NSE returned more than 100 filings for {symbol}; pagination required")
     if not rows:
-        raise RuntimeError("NSE Integrated Filing returned no financial filings")
+        raise RuntimeError("NSE Integrated Filing returned no financial filings for the F&O universe")
     return rows
 
 
@@ -306,7 +319,7 @@ def prepare(archive_underlying: str, as_of: date, out_dir: str) -> None:
     symbols, raw_prices = download_market_inputs(as_of, archive_underlying, out)
     session = _session()
     company_names = pd.read_csv(out / "fno_universe_detail.csv")
-    filings = fetch_integrated_filings(session, as_of)
+    filings = fetch_integrated_filings(session, as_of, symbols, company_names)
     fundamentals, fundamentals_audit = build_fundamentals(
         symbols, company_names, filings, as_of, session, out
     )
