@@ -106,7 +106,11 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
         signal_date = pd.to_datetime(row.get("signal_week_end"), errors="coerce")
         planned_entry = next_weekday(signal_date) if pd.notna(signal_date) else None
         company_name = row.get("company_name", "")
-        sector = row.get("sector", row.get("basicIndustry", "UNVERIFIED"))
+        sector = row.get("sector")
+        if pd.isna(sector) or not str(sector).strip():
+            sector = row.get("industry")
+        if pd.isna(sector) or not str(sector).strip():
+            sector = row.get("basicIndustry")
         if pd.isna(company_name):
             company_name = ""
         if pd.isna(sector) or not str(sector).strip():
