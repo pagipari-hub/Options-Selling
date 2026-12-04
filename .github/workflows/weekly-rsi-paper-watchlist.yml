@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: python -m pip install pandas pytest
+        run: python -m pip install pandas pytest requests
       - name: Validate input snapshots
         run: |
           test -s data/adjusted_daily_ohlc.csv
