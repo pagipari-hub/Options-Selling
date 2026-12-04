@@ -6,7 +6,9 @@ on:
     paths:
       - "paper_watchlist.py"
       - "prepare_paper_watchlist_data.py"
+      - "paper_trade_log.py"
       - "tests/test_paper_watchlist.py"
+      - "tests/test_paper_trade_log.py"
       - "tests/test_prepare_paper_watchlist_data.py"
       - "backtest/nse_bhavcopy.py"
       - "backtest/nse_corporate_actions.py"
@@ -44,9 +46,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install test dependencies
-        run: python -m pip install pandas pytest requests pyarrow
+        run: python -m pip install pandas pytest requests pyarrow openpyxl
       - name: Run paper-watchlist and data-collector tests
-        run: python -m pytest -q tests/test_paper_watchlist.py tests/test_prepare_paper_watchlist_data.py
+        run: python -m pytest -q tests/test_paper_watchlist.py tests/test_prepare_paper_watchlist_data.py tests/test_paper_trade_log.py
 
   build-watchlist:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Launch full NSE collector')
@@ -61,7 +63,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install runtime dependencies
-        run: python -m pip install pandas requests pyarrow
+        run: python -m pip install pandas requests pyarrow openpyxl
       - name: Restore archived NSE market data
         uses: actions/download-artifact@v4
         with:
@@ -96,6 +98,13 @@ jobs:
             --as-of "${{ inputs.as_of || '2026-12-04' }}" \
             --limit "${{ inputs.limit || '10' }}" \
             --out paper-watchlist
+      - name: Create Excel paper-trade journal
+        run: |
+          python paper_trade_log.py \
+            --watchlist paper-watchlist/selected_watchlist.csv \
+            --universe-detail data/fno_universe_detail.csv \
+            --audit paper-watchlist/signal_universe_audit.csv \
+            --out paper-watchlist/paper-trade-journal.xlsx
       - name: Upload data, audit and paper watchlist
         uses: actions/upload-artifact@v4
         with:
