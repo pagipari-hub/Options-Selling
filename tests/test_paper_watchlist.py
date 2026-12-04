@@ -135,3 +135,14 @@ def test_rejects_symbol_without_as_of_session_bar(monkeypatch):
 
     assert "XYZ" in set(selected["symbol"])
     assert "ABC" not in set(selected["symbol"])
+
+
+
+def test_unknown_company_type_is_not_assumed_non_bank_even_if_borrowings_zero():
+    ohlc, fno, fundamentals = make_inputs()
+    fundamentals.loc[0, "company_type"] = "UNKNOWN"
+    selected, audit, universe = build_watchlist(
+        ohlc, fno, fundamentals, "2025-09-05"
+    )
+    assert selected.empty
+    assert universe.iloc[0].universe_status == "unknown_company_type"
