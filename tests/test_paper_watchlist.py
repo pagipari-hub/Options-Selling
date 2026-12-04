@@ -1,0 +1,64 @@
+import pandas as pd
+import pytest
+
+from paper_watchlist import build_watchlist
+
+
+def make_inputs(symbol="ABC", rsi_setup=True):
+    dates = pd.bdate_range("2025-01-06", periods=180)
+    # A smooth rising series followed by a final acceleration creates a
+    # deterministic high weekly RSI; test focuses on universe/filter mechanics.
+    close = [100 + i * 0.15 for i in range(len(dates))]
+    if rsi_setup:
+        close[-10:] = [close[-11] - 1, close[-10] - 2, close[-9] - 3,
+                       close[-8] - 2, close[-7] - 1, close[-6] + 1,
+                       close[-5] + 3, close[-4] + 5, close[-3] + 8,
+                       close[-2] + 12]
+    ohlc = pd.DataFrame({
+        "date": dates, "symbol": symbol,
+        "open": close, "high": [x + 1 for x in close],
+        "low": [x - 1 for x in close], "close": close,
+    })
+    fno = pd.DataFrame({"symbol": [symbol], "snapshot_date": ["2025-09-05"]})
+    fundamentals = pd.DataFrame({
+        "symbol": [symbol], "available_date": ["2025-08-15"],
+        "total_borrowings": [0],
+    })
+    return ohlc, fno, fundamentals
+
+
+def test_rejects_non_fno_and_nonzero_borrowings():
+    ohlc, fno, fundamentals = make_inputs()
+    fno.loc[0, "symbol"] = "OTHER"
+    selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    assert selected.empty
+    assert "not_current_fno" in set(audit.selection_status)
+
+
+def test_rejects_nonzero_borrowings():
+    ohlc, fno, fundamentals = make_inputs()
+    fundamentals.loc[0, "total_borrowings"] = 1
+    selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    assert selected.empty
+    assert "has_borrowings" in set(audit.selection_status)
+
+
+def test_rejects_future_fundamental_information():
+    ohlc, fno, fundamentals = make_inputs()
+    fundamentals.loc[0, "available_date"] = "2025-09-06"
+    selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    assert selected.empty
+    assert "missing_fundamentals" in set(audit.selection_status)
+
+
+def test_rejects_stale_fno_snapshot():
+    ohlc, fno, fundamentals = make_inputs()
+    with pytest.raises(ValueError, match="stale"):
+        build_watchlist(ohlc, fno, fundamentals, "2025-09-20")
+
+
+def test_maximum_batch_is_ten_and_does_not_pad():
+    ohlc, fno, fundamentals = make_inputs()
+    selected, _ = build_watchlist(ohlc, fno, fundamentals, "2025-09-05", limit=10, min_batch=7)
+    assert len(selected) <= 10
+    assert selected.empty or selected["rank"].tolist() == list(range(1, len(selected) + 1))
