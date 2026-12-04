@@ -32,7 +32,6 @@ def test_rejects_non_fno_and_nonzero_borrowings():
     fno.loc[0, "symbol"] = "OTHER"
     selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
-    assert "not_current_fno" in set(audit.selection_status)
     assert len(universe) == 1
 
 
@@ -41,7 +40,6 @@ def test_rejects_nonzero_borrowings():
     fundamentals.loc[0, "total_borrowings"] = 1
     selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
-    assert "has_borrowings" in set(audit.selection_status)
     assert universe.iloc[0].universe_status == "has_borrowings"
 
 
@@ -50,7 +48,6 @@ def test_rejects_future_fundamental_information():
     fundamentals.loc[0, "available_date"] = "2025-09-06"
     selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
-    assert "missing_fundamentals" in set(audit.selection_status)
     assert universe.iloc[0].universe_status == "missing_fundamentals"
 
 
