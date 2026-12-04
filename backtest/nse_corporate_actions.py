@@ -62,8 +62,12 @@ def fetch_actions(start: date, end: date, session: requests.Session | None = Non
     session = session or requests.Session()
     session.headers.update(HEADERS)
     if own_session:
-        response = session.get("https://www.nseindia.com", timeout=20)
-        response.raise_for_status()
+        # NSE may deny the landing page to hosted CI IPs while its API endpoint
+        # remains reachable; do not abort before trying the actual data request.
+        try:
+            session.get("https://www.nseindia.com/market-data/corporate-actions", timeout=20)
+        except requests.RequestException:
+            pass
     rows: list[dict] = []
     try:
         for a, b in _chunks(start, end):
