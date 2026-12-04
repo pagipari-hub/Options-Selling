@@ -20,12 +20,12 @@ def test_extracts_explicit_zero_aggregate_only_from_balance_sheet_context():
     xml = """<xbrl>
       <context id="OneI"><period><instant>2026-09-30</instant></period></context>
       <context id="OneD"><period><startDate>2026-07-01</startDate><endDate>2026-09-30</endDate></period></context>
-      <Borrowings contextRef="OneI">0</Borrowings>
-      <Borrowings contextRef="OneD">999999</Borrowings>
+      <TotalBorrowings contextRef="OneI">0</TotalBorrowings>
+      <TotalBorrowings contextRef="OneD">999999</TotalBorrowings>
     </xbrl>"""
     value, tags, status = extract_total_borrowings(xml)
     assert value == 0
-    assert tags == "Borrowings"
+    assert tags == "TotalBorrowings"
     assert status == "aggregate_fact"
 
 
