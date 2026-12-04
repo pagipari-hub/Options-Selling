@@ -68,14 +68,14 @@ jobs:
           python backtest/options_backtest.py
           --underlying nse-data/underlying.csv
           --options nse-data/options.csv
-          --strategy "${{ inputs.strategy || 'A' }}"
+          --strategy "${{ inputs.strategy || 'B' }}"
           --out backtest-results
 
       - name: Upload backtest results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stock-options-backtest-results-${{ inputs.artifact_run_id || '47060718254' }}-${{ inputs.strategy || 'A' }}
+          name: stock-options-backtest-results-${{ inputs.artifact_run_id || '47060718254' }}-${{ inputs.strategy || 'B' }}
           path: backtest-results/
           if-no-files-found: warn
           retention-days: 30
