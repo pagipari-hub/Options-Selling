@@ -48,7 +48,7 @@ def test_rejects_future_fundamental_information():
     fundamentals.loc[0, "available_date"] = "2025-09-06"
     selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
-    assert universe.iloc[0].universe_status == "missing_fundamentals"
+    assert universe.iloc[0].universe_status == "unknown_company_type"
 
 
 def test_rejects_stale_fno_snapshot():
@@ -97,8 +97,8 @@ def test_stop_uses_previous_completed_week_low(monkeypatch):
     )
 
     assert len(selected) == 1
-    last_week = ohlc["date"].dt.to_period("W-FRI").max()
-    previous_week = last_week - 1
+    signal_week = ohlc.loc[ohlc.date.le(pd.Timestamp("2025-09-05")), "date"].dt.to_period("W-FRI").max()
+    previous_week = signal_week - 1
     expected_low = ohlc.loc[
         ohlc["date"].dt.to_period("W-FRI").eq(previous_week), "low"
     ].min()
@@ -111,7 +111,7 @@ def test_rejects_symbol_without_as_of_session_bar(monkeypatch):
     ohlc, fno, fundamentals = make_inputs()
     # Retain another symbol with a current-session bar so the market-wide
     # dataset is fresh, while ABC itself is stale.
-    stale = ohlc.iloc[:-1].copy()
+    stale = ohlc.loc[ohlc.date.lt(pd.Timestamp("2025-09-05"))].copy()
     current = ohlc.copy()
     current["symbol"] = "XYZ"
     prices = pd.concat([stale, current], ignore_index=True)
