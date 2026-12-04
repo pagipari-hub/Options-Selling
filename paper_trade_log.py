@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Create an Excel paper-trade journal from the weekly RSI watchlist."""
+"""Create an Excel paper-trade journal from the weekly RSI watchlist.
+
+The workbook is generated as a workflow artifact and is intended for paper trades.
+"""
 from __future__ import annotations
 
 import argparse
