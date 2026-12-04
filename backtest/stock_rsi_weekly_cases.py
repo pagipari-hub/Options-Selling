@@ -142,8 +142,10 @@ def run_fixed_target(
                 status = "closed"
                 ret = (exit_price / entry_price - 1.0) * 100.0
                 exit_week = dg.iloc[exit_idx].date.to_period("W-FRI")
-                later = wg.index[wg.week.map(lambda p: p > exit_week)]
-                next_week_idx = int(later[0]) if len(later) else len(wg)
+                # The exit week's completed weekly close may itself form a
+                # fresh signal for entry next week, so revisit that week.
+                same_week = wg.index[wg.week.eq(exit_week)]
+                next_week_idx = int(same_week[0]) if len(same_week) else len(wg)
             rows.append({
                 "case": f"FIXED_{int(target_pct)}_PCT",
                 "symbol": symbol,
@@ -159,7 +161,7 @@ def run_fixed_target(
                 "return_pct": ret,
                 "status": status,
             })
-            i = max(entry_week_idx + 1, next_week_idx)
+            i = next_week_idx
     return pd.DataFrame(rows)
 
 
@@ -226,8 +228,9 @@ def run_weekly_trail(
                 status = "closed"
                 ret = (exit_price / entry_price - 1.0) * 100.0
                 exit_week = dg.iloc[exit_idx].date.to_period("W-FRI")
-                later = wg.index[wg.week.map(lambda p: p > exit_week)]
-                next_week_idx = int(later[0]) if len(later) else len(wg)
+                # Revisit the exit week: its close can generate the next entry.
+                same_week = wg.index[wg.week.eq(exit_week)]
+                next_week_idx = int(same_week[0]) if len(same_week) else len(wg)
             rows.append({
                 "case": "WEEKLY_LOW_TRAIL_AFTER_2_PCT",
                 "symbol": symbol,
@@ -244,7 +247,7 @@ def run_weekly_trail(
                 "return_pct": ret,
                 "status": status,
             })
-            i = max(i + 1, next_week_idx)
+            i = next_week_idx
     return pd.DataFrame(rows)
 
 
