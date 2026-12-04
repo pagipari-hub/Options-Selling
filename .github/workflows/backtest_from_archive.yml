@@ -21,7 +21,7 @@ on:
       strategy:
         description: "Strategy to test"
         required: true
-        default: "A"
+        default: "B"
         type: choice
         options: ["A", "B", "both"]
 
@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: options-backtest-${{ inputs.artifact_run_id || '47060718254' }}-${{ inputs.strategy || 'A' }}
+  group: options-backtest-${{ inputs.artifact_run_id || '47060718254' }}-${{ inputs.strategy || 'B' }}
   cancel-in-progress: false
 
 jobs:
