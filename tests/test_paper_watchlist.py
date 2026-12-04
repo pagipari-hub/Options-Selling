@@ -81,3 +81,57 @@ def test_bank_does_not_require_zero_borrowings_value():
     fundamentals.loc[0, "company_type"] = "BANK"
     selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert universe.iloc[0].universe_status == "eligible_bank_exempt"
+
+
+
+def test_stop_uses_previous_completed_week_low(monkeypatch):
+    ohlc, fno, fundamentals = make_inputs()
+    def forced_rsi(close, period=14):
+        values = pd.Series(50.0, index=close.index)
+        values.iloc[-1] = 70.0
+        return values
+    monkeypatch.setattr("paper_watchlist.rsi_wilder", forced_rsi)
+
+    selected, audit, universe = build_watchlist(
+        ohlc, fno, fundamentals, "2025-09-05"
+    )
+
+    assert len(selected) == 1
+    last_week = ohlc["date"].dt.to_period("W-FRI").max()
+    previous_week = last_week - 1
+    expected_low = ohlc.loc[
+        ohlc["date"].dt.to_period("W-FRI").eq(previous_week), "low"
+    ].min()
+    assert selected.iloc[0]["stop_week_low"] == pytest.approx(expected_low)
+    assert selected.iloc[0]["stop_loss_reference"] == "previous_completed_week_low"
+    assert selected.iloc[0]["stop_week_end"] < selected.iloc[0]["signal_week_end"]
+
+
+def test_rejects_symbol_without_as_of_session_bar(monkeypatch):
+    ohlc, fno, fundamentals = make_inputs()
+    # Retain another symbol with a current-session bar so the market-wide
+    # dataset is fresh, while ABC itself is stale.
+    stale = ohlc.iloc[:-1].copy()
+    current = ohlc.copy()
+    current["symbol"] = "XYZ"
+    prices = pd.concat([stale, current], ignore_index=True)
+    fno = pd.DataFrame({
+        "symbol": ["ABC", "XYZ"],
+        "snapshot_date": ["2025-09-05", "2025-09-05"],
+    })
+    fundamentals = pd.concat([
+        fundamentals,
+        fundamentals.assign(symbol="XYZ"),
+    ], ignore_index=True)
+    def forced_rsi(close, period=14):
+        values = pd.Series(50.0, index=close.index)
+        values.iloc[-1] = 70.0
+        return values
+    monkeypatch.setattr("paper_watchlist.rsi_wilder", forced_rsi)
+
+    selected, audit, universe = build_watchlist(
+        prices, fno, fundamentals, "2025-09-05"
+    )
+
+    assert "XYZ" in set(selected["symbol"])
+    assert "ABC" not in set(selected["symbol"])
