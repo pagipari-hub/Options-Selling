@@ -1,33 +1,59 @@
-# Weekly RSI paper-watchlist input files
+# Weekly RSI paper-watchlist data
 
-The screener deliberately fails closed when point-in-time inputs are missing.
-It does not scrape unverified financial data or infer zero debt from missing values.
+The weekly workflow builds the input files from the archived NSE cash history and current NSE files. The files are workflow artifacts; they are not committed to Git.
 
-Required CSV schemas:
+## Generated inputs
 
-## adjusted_daily_ohlc.csv
+### adjusted_daily_ohlc.csv
 `date,symbol,open,high,low,close`
-- Adjusted daily OHLC from an auditable source.
-- Include enough history to warm up weekly RSI(14) and its 9-week average.
-- Include the full signal week through the Friday/as-of date.
+- Starts from the archived NSE daily cash UDiFF data through 1-Dec-2026.
+- Appends the official NSE cash bhavcopies for 2, 3 and 4-Dec-2026.
+- Applies verified NSE split/bonus share-unit adjustments to all OHLC fields.
+- Keeps the signal week complete through the requested as-of session.
+- Does not dividend-adjust prices. The corporate-action audit is published separately.
 
-## fno_universe.csv
+### fno_universe.csv
 `symbol,snapshot_date`
-- One row per current stock F&O constituent.
-- `snapshot_date` is the date the membership snapshot was valid.
-- Snapshot must be no more than 7 calendar days before --as-of.
+- Derived from the NSE daily F&O contract master, restricted to stock-option underlyings that match NSE EQ securities.
+- Snapshot date is the as-of date, 4-Dec-2026 for the initial paper watchlist.
 
-## fundamentals.csv
+### fundamentals.csv
 `symbol,available_date,total_borrowings,company_type,source`
-- One row per company filing/snapshot.
-- `available_date` is when the information became public, not the accounting period end.
-- `company_type` must explicitly identify banks as `BANK` or `BANKS`; do not classify NBFCs as banks.
-- All banks are exempt from the zero-borrowings filter, including when their borrowings field is blank.
-- Non-banks require numeric total borrowings exactly equal to 0.
-- Missing/unknown non-bank values are excluded, never treated as zero.
-- Keep a source/document reference for auditability.
+- Financial filings are fetched from NSE Integrated Filing - Financials.
+- Only consolidated XBRL filings are used; the public broadcast/revision date is the availability date, never the quarter-end date.
+- The current balance-sheet context is used for the borrowings fact.
+- An explicit `TotalBorrowings` fact is preferred. Otherwise, both current and non-current borrowings components must be present before summing.
+- Missing, unrecognised or incomplete borrowings facts remain blank and are excluded for non-banks.
+- Company type is derived from the issuer name in the NSE CM security master: names containing “Bank” are classified as BANK; other named issuers are NON_BANK. Blank names remain UNKNOWN and are excluded.
+- All BANK rows are exempt regardless of borrowings. NBFCs are NON_BANK and must have exactly zero reported borrowings.
+- `fundamentals_audit.csv` preserves the issuer name, classification source, filing date, quarter end, XBRL URL, fact tags and parsing status.
 
-Run:
-`python paper_watchlist.py --ohlc data/adjusted_daily_ohlc.csv --fno data/fno_universe.csv --fundamentals data/fundamentals.csv --as-of YYYY-MM-DD --out paper-watchlist`
+## Screener rules
 
-Selection is highest weekly RSI first, maximum 10. If fewer than 7 qualify, the script reports fewer than 7; it never pads the batch. Output includes selected_watchlist.csv and a full signal_universe_audit.csv.
+- NSE F&O stock-option universe only.
+- Weekly Wilder RSI(14) strictly greater than 60 and crossing above its 9-week SMA from below.
+- Signal is calculated only when the stock has a bar on the as-of market session.
+- Stop loss is the **previous completed week's low (Week-1)**, not the signal week's low.
+- Entry is the next week's first trading session open.
+- Fixed target is +7% from entry.
+- Rank by highest weekly RSI, alphabetical symbol tie-break.
+- Select up to 10; never pad to 7. Paper trading only.
+
+## Manual run
+
+```bash
+python prepare_paper_watchlist_data.py \
+  --archive-underlying nse-data/underlying.csv \
+  --as-of 2026-12-04 \
+  --out data
+
+python paper_watchlist.py \
+  --ohlc data/adjusted_daily_ohlc.csv \
+  --fno data/fno_universe.csv \
+  --fundamentals data/fundamentals.csv \
+  --as-of 2026-12-04 \
+  --limit 10 \
+  --out paper-watchlist
+```
+
+The collector fails the workflow if the archived prices, required NSE bhavcopies, contract/security masters or Integrated Filing listing cannot be retrieved. Missing borrowings are not converted to zero. The workflow uploads the raw collection audit, input CSVs and final watchlist as a GitHub Actions artifact.
