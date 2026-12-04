@@ -38,7 +38,7 @@ def test_rejects_non_fno_and_nonzero_borrowings():
 def test_rejects_nonzero_borrowings():
     ohlc, fno, fundamentals = make_inputs()
     fundamentals.loc[0, "total_borrowings"] = 1
-    selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
     assert universe.iloc[0].universe_status == "has_borrowings"
 
