@@ -18,11 +18,13 @@ Required CSV schemas:
 - Snapshot must be no more than 7 calendar days before --as-of.
 
 ## fundamentals.csv
-`symbol,available_date,total_borrowings,source`
+`symbol,available_date,total_borrowings,company_type,source`
 - One row per company filing/snapshot.
 - `available_date` is when the information became public, not the accounting period end.
-- `total_borrowings` must be numeric and exactly 0 for this strict debt-free screen.
-- Missing/unknown values are excluded, never treated as zero.
+- `company_type` must explicitly identify banks as `BANK` or `BANKS`; do not classify NBFCs as banks.
+- All banks are exempt from the zero-borrowings filter, including when their borrowings field is blank.
+- Non-banks require numeric total borrowings exactly equal to 0.
+- Missing/unknown non-bank values are excluded, never treated as zero.
 - Keep a source/document reference for auditability.
 
 Run:
