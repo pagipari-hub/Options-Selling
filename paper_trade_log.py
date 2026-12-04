@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
+import requests
 from openpyxl import Workbook
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -35,6 +36,44 @@ def next_weekday(signal_date: pd.Timestamp) -> date:
     return d
 
 
+def lookup_nse_sectors(symbols: list[str]) -> tuple[dict[str, dict[str, str]], list[dict[str, str]]]:
+    """Best-effort NSE issuer-sector lookup; unavailable values remain explicit."""
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0",
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://www.nseindia.com/",
+    })
+    # Establish NSE cookies before requesting individual quote endpoints.
+    try:
+        session.get("https://www.nseindia.com/", timeout=20)
+    except requests.RequestException:
+        pass
+    found: dict[str, dict[str, str]] = {}
+    audit: list[dict[str, str]] = []
+    for symbol in sorted(set(symbols)):
+        row = {"symbol": symbol, "sector": "", "industry": "", "basicIndustry": "", "status": ""}
+        try:
+            response = session.get(
+                "https://www.nseindia.com/api/quote-equity",
+                params={"symbol": symbol}, timeout=20,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            info = payload.get("industryInfo") or {}
+            row.update({
+                "sector": str(info.get("sector") or ""),
+                "industry": str(info.get("industry") or ""),
+                "basicIndustry": str(info.get("basicIndustry") or ""),
+                "status": "ok" if info.get("sector") or info.get("industry") else "no_industry_info",
+            })
+        except Exception as exc:
+            row["status"] = f"lookup_failed:{type(exc).__name__}"
+        found[symbol] = row
+        audit.append(row.copy())
+    return found, audit
+
+
 def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: str, output_path: str) -> None:
     watch = pd.read_csv(watchlist_path)
     detail = pd.read_csv(universe_detail_path)
@@ -44,6 +83,14 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
         if "symbol" not in detail.columns:
             raise ValueError("F&O universe detail must contain symbol")
         watch = watch.merge(detail, on="symbol", how="left", suffixes=("", "_master"))
+        sector_map, sector_audit = lookup_nse_sectors(watch.symbol.astype(str).tolist())
+        watch["sector"] = watch.symbol.map(lambda s: sector_map.get(str(s), {}).get("sector", ""))
+        watch["industry"] = watch.symbol.map(lambda s: sector_map.get(str(s), {}).get("industry", ""))
+        watch["basicIndustry"] = watch.symbol.map(lambda s: sector_map.get(str(s), {}).get("basicIndustry", ""))
+        watch["sector_source_status"] = watch.symbol.map(lambda s: sector_map.get(str(s), {}).get("status", "unavailable"))
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(sector_audit).to_csv(Path(output_path).parent / "sector_lookup_audit.csv", index=False)
+        watch.to_csv(Path(output_path).parent / "watchlist_with_company_metadata.csv", index=False)
     else:
         watch = pd.DataFrame(columns=["symbol"])
 
