@@ -8,7 +8,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from backtest.nse_corporate_actions import apply_price_adjustments, fetch_actions
+try:
+    from .nse_corporate_actions import apply_price_adjustments, fetch_actions
+except ImportError:  # direct script execution from the backtest directory
+    from nse_corporate_actions import apply_price_adjustments, fetch_actions
 
 
 def rsi_wilder(close: pd.Series, period: int = 14) -> pd.Series:
