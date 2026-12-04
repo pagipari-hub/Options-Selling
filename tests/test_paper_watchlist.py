@@ -22,7 +22,7 @@ def make_inputs(symbol="ABC", rsi_setup=True):
     fno = pd.DataFrame({"symbol": [symbol], "snapshot_date": ["2025-09-05"]})
     fundamentals = pd.DataFrame({
         "symbol": [symbol], "available_date": ["2025-08-15"],
-        "total_borrowings": [0],
+        "total_borrowings": [0], "company_type": ["NON_BANK"],
     })
     return ohlc, fno, fundamentals
 
@@ -62,3 +62,22 @@ def test_maximum_batch_is_ten_and_does_not_pad():
     selected, _, _ = build_watchlist(ohlc, fno, fundamentals, "2025-09-05", limit=10, min_batch=7)
     assert len(selected) <= 10
     assert selected.empty or selected["rank"].tolist() == list(range(1, len(selected) + 1))
+
+
+
+def test_banks_are_retained_even_with_borrowings():
+    ohlc, fno, fundamentals = make_inputs()
+    fundamentals.loc[0, "total_borrowings"] = 500
+    fundamentals.loc[0, "company_type"] = "BANK"
+    selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    assert universe.iloc[0].universe_status == "eligible_bank_exempt"
+    assert universe.iloc[0].debt_filter_status == "bank_exempt"
+    assert bool(universe.iloc[0].is_bank)
+
+
+def test_bank_does_not_require_zero_borrowings_value():
+    ohlc, fno, fundamentals = make_inputs()
+    fundamentals.loc[0, "total_borrowings"] = float("nan")
+    fundamentals.loc[0, "company_type"] = "BANK"
+    selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    assert universe.iloc[0].universe_status == "eligible_bank_exempt"
