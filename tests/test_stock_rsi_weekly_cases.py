@@ -107,3 +107,23 @@ def test_trailing_case_can_reenter_after_exit_week_signal():
     assert trades.iloc[0].exit_reason == "INITIAL_PREVIOUS_WEEK_LOW"
     assert trades.iloc[0].exit_date == "2024-01-09"
     assert trades.iloc[1].entry_date == "2024-01-15"
+
+
+def test_fixed_target_hit_rate_uses_all_eligible_trades_including_open_positions():
+    from backtest.stock_rsi_weekly_cases import summarize_case
+
+    trades = pd.DataFrame([
+        {"status": "closed", "return_pct": 5.0, "holding_sessions": 10,
+         "entry_date": "2024-01-01", "exit_reason": "TARGET", "target_pct": 5.0,
+         "eligible_for_summary": True},
+        {"status": "open_at_end_of_data", "return_pct": None, "holding_sessions": 20,
+         "entry_date": "2024-02-01", "exit_reason": "OPEN_AT_END", "target_pct": 5.0,
+         "eligible_for_summary": True},
+        {"status": "closed", "return_pct": 5.0, "holding_sessions": 10,
+         "entry_date": "2024-03-01", "exit_reason": "TARGET", "target_pct": 5.0,
+         "eligible_for_summary": False},
+    ])
+    summary = summarize_case(trades, "fixed_5pct")
+    assert summary["eligible_trades_including_open"] == 2
+    assert summary["target_hits"] == 1
+    assert summary["target_hit_rate_pct_of_eligible_trades"] == 50.0
