@@ -186,6 +186,7 @@ def summarize(trades: pd.DataFrame) -> dict:
         "execution": "Signal confirmed at close; entry/exit at next trading session open",
         "universe": "Date-aware symbols with at least one listed stock-option record on entry date",
         "costs": "Gross stock returns; brokerage, taxes, slippage and dividends excluded",
+        "performance_metric_basis": "Unweighted trade-level percentage returns; not a capital-weighted or compounded portfolio return",
         "trades_total": int(len(trades)),
         "closed_trades_total": int(len(closed_all)),
         "closed_trades_excluded_corporate_action_review": int(len(closed_all) - len(closed)),
@@ -256,6 +257,8 @@ def main() -> None:
     data_end = pd.to_datetime(underlying["date"]).max()
     trades = flag_trades_crossing_unresolved_actions(trades, action_audit, data_end)
     trades.to_csv(out / "trades.csv", index=False)
+    trades[trades["eligible_for_summary"]].to_csv(out / "trades_clean.csv", index=False)
+    trades[~trades["eligible_for_summary"]].to_csv(out / "trades_corporate_action_review.csv", index=False)
     summary = summarize(trades)
     summary["corporate_action_data_quality"] = {
         "source_provider": ", ".join(sorted(action_audit["source_provider"].dropna().astype(str).unique()))
