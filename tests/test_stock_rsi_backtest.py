@@ -113,3 +113,48 @@ def test_normalize_mirror_excludes_demerger_from_price_scaling():
     })
     assert action["share_factor"] is None
     assert action["parse_status"].startswith("excluded")
+
+
+from backtest.stock_rsi_backtest import flag_trades_crossing_unresolved_actions, summarize
+
+
+def test_trade_spanning_demerger_is_flagged_but_retained():
+    trades = pd.DataFrame([{
+        "symbol": "ABFRL", "entry_date": "2025-04-29", "exit_date": "2025-09-11",
+        "return_pct": -67.5, "holding_sessions": 90, "status": "closed",
+    }])
+    actions = pd.DataFrame([{
+        "symbol": "ABFRL", "ex_date": "2025-05-22", "action_type": "demerger",
+        "subject": "Demerger",
+    }])
+    flagged = flag_trades_crossing_unresolved_actions(trades, actions, pd.Timestamp("2026-12-01"))
+    assert len(flagged) == 1
+    assert not bool(flagged.iloc[0].eligible_for_summary)
+    assert "demerger" in flagged.iloc[0].corporate_action_review
+
+
+def test_trade_ending_before_demerger_is_not_flagged():
+    trades = pd.DataFrame([{
+        "symbol": "ABFRL", "entry_date": "2025-01-01", "exit_date": "2025-05-20",
+        "return_pct": 2.0, "holding_sessions": 20, "status": "closed",
+    }])
+    actions = pd.DataFrame([{
+        "symbol": "ABFRL", "ex_date": "2025-05-22", "action_type": "demerger",
+        "subject": "Demerger",
+    }])
+    flagged = flag_trades_crossing_unresolved_actions(trades, actions, pd.Timestamp("2026-12-01"))
+    assert bool(flagged.iloc[0].eligible_for_summary)
+
+
+def test_summary_excludes_flagged_trade_from_headline_metrics():
+    trades = pd.DataFrame([
+        {"symbol": "ABC", "status": "closed", "return_pct": 10.0, "holding_sessions": 10,
+         "entry_date": "2020-01-01", "eligible_for_summary": True},
+        {"symbol": "XYZ", "status": "closed", "return_pct": -80.0, "holding_sessions": 10,
+         "entry_date": "2020-01-01", "eligible_for_summary": False},
+    ])
+    summary = summarize(trades)
+    assert summary["closed_trades_total"] == 2
+    assert summary["closed_trades_excluded_corporate_action_review"] == 1
+    assert summary["closed_trades"] == 1
+    assert summary["average_return_pct"] == 10.0
