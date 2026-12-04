@@ -37,42 +37,36 @@ def prepare_daily(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def make_weekly_bars(daily: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate NSE sessions into Monday-Friday weeks, ending on W-FRI."""
-    rows: list[dict] = []
-    for symbol, group in daily.groupby("symbol", sort=False):
-        g = group.sort_values("date").copy()
-        g["week"] = g["date"].dt.to_period("W-FRI")
-        for week, w in g.groupby("week", sort=True):
-            rows.append({
-                "symbol": symbol,
-                "week": week,
-                "week_start": week.start_time.normalize(),
-                "week_end": week.end_time.normalize(),
-                "first_date": w.iloc[0].date,
-                "last_date": w.iloc[-1].date,
-                "open": float(w.iloc[0].open),
-                "high": float(w.high.max()),
-                "low": float(w.low.min()),
-                "close": float(w.iloc[-1].close),
-            })
-    weekly = pd.DataFrame(rows)
-    if weekly.empty:
-        return weekly
-    weekly = weekly.sort_values(["symbol", "week"]).reset_index(drop=True)
-    pieces = []
-    for _, group in weekly.groupby("symbol", sort=False):
-        g = group.copy()
-        g["rsi14"] = rsi_wilder(g["close"], 14)
-        g["rsi_sma9"] = g["rsi14"].rolling(9, min_periods=9).mean()
-        g["entry_signal"] = (
-            (g["rsi14"] > g["rsi_sma9"])
-            & (g["rsi14"].shift(1) <= g["rsi_sma9"].shift(1))
-            & (g["rsi14"] > 60)
+    """Vectorize Monday-Friday weekly OHLC aggregation and weekly RSI signals."""
+    data = daily.sort_values(["symbol", "date"]).copy()
+    data["week"] = data["date"].dt.to_period("W-FRI")
+    weekly = (
+        data.groupby(["symbol", "week"], sort=False, observed=True)
+        .agg(
+            first_date=("date", "first"),
+            last_date=("date", "last"),
+            open=("open", "first"),
+            high=("high", "max"),
+            low=("low", "min"),
+            close=("close", "last"),
         )
-        pieces.append(g)
-    return pd.concat(pieces, ignore_index=True).sort_values(
-        ["symbol", "week"]
-    ).reset_index(drop=True)
+        .reset_index()
+        .sort_values(["symbol", "week"])
+        .reset_index(drop=True)
+    )
+    grouped = weekly.groupby("symbol", sort=False)
+    weekly["rsi14"] = grouped["close"].transform(lambda values: rsi_wilder(values, 14))
+    weekly["rsi_sma9"] = weekly.groupby("symbol", sort=False)["rsi14"].transform(
+        lambda values: values.rolling(9, min_periods=9).mean()
+    )
+    previous_rsi = weekly.groupby("symbol", sort=False)["rsi14"].shift(1)
+    previous_average = weekly.groupby("symbol", sort=False)["rsi_sma9"].shift(1)
+    weekly["entry_signal"] = (
+        (weekly["rsi14"] > weekly["rsi_sma9"])
+        & (previous_rsi <= previous_average)
+        & (weekly["rsi14"] > 60)
+    )
+    return weekly
 
 
 def _stop_fill(day: pd.Series, stop: float) -> float | None:
