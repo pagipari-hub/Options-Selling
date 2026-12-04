@@ -184,10 +184,14 @@ def fetch_actions(start: date, end: date, symbols: list[str] | None = None,
 
 def apply_price_adjustments(underlying: pd.DataFrame, actions: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Create adj_* OHLC on current share basis; never mutate raw OHLC."""
+    import numpy as np
+
     out = underlying.copy()
     out["date"] = pd.to_datetime(out["date"], errors="coerce")
     out["symbol"] = out["symbol"].astype(str).str.strip().str.upper()
-    for col in ("open", "high", "low", "close"):
+    raw_cols = ["open", "high", "low", "close"]
+    adj_cols = [f"adj_{col}" for col in raw_cols]
+    for col in raw_cols:
         out[col] = pd.to_numeric(out[col], errors="coerce")
         out[f"adj_{col}"] = out[col]
     if actions.empty:
@@ -197,12 +201,16 @@ def apply_price_adjustments(underlying: pd.DataFrame, actions: pd.DataFrame) -> 
         & actions["share_factor"].notna() & actions["share_factor"].gt(0)
         & actions["action_type"].isin(["bonus", "split", "consolidation"])
     ].copy()
-    for symbol, indexes in out.groupby("symbol").groups.items():
+    # Work inside each symbol's own rows, not the full multi-million-row frame.
+    for symbol, indexes in out.groupby("symbol", sort=False).groups.items():
         symbol_actions = usable[usable["symbol"].eq(symbol)]
         if symbol_actions.empty:
             continue
+        dates = out.loc[indexes, "date"]
+        cumulative_divisor = np.ones(len(indexes), dtype=float)
         for action in symbol_actions.itertuples(index=False):
-            # A 1:1 bonus doubles shares; prior prices are halved.
-            mask = out.index.isin(indexes) & out["date"].lt(action.ex_date)
-            out.loc[mask, [f"adj_{c}" for c in ("open", "high", "low", "close")]] /= float(action.share_factor)
+            before_ex_date = (dates < action.ex_date).to_numpy()
+            cumulative_divisor[before_ex_date] *= float(action.share_factor)
+        for raw_col, adj_col in zip(raw_cols, adj_cols):
+            out.loc[indexes, adj_col] = out.loc[indexes, raw_col].to_numpy(dtype=float) / cumulative_divisor
     return out, actions.copy()
