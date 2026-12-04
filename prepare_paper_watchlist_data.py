@@ -24,7 +24,7 @@ from backtest.nse_corporate_actions import apply_price_adjustments, fetch_action
 NSE_API = "https://www.nseindia.com/api/integrated-filing-results"
 FILING_REFERER = "https://www.nseindia.com/companies-listing/corporate-integrated-filing"
 AGGREGATE_BORROWING_TAGS = (
-    "TotalBorrowings", "Borrowings", "TotalBorrowingsCurrentAndNonCurrent",
+    "TotalBorrowings", "TotalBorrowingsCurrentAndNonCurrent",
 )
 NONCURRENT_BORROWING_TAGS = (
     "LongTermBorrowings", "BorrowingsNonCurrent", "NoncurrentBorrowings",
