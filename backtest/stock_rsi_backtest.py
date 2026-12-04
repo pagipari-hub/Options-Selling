@@ -136,8 +136,48 @@ def run_backtest_from_frame(underlying: pd.DataFrame, eligible: set[tuple[str, s
     return pd.DataFrame(trades)
 
 
+def flag_trades_crossing_unresolved_actions(
+    trades: pd.DataFrame, actions: pd.DataFrame, data_end: pd.Timestamp
+) -> pd.DataFrame:
+    """Keep raw trades, but exclude trades spanning rights/merger/demerger/unknown events from headline stats."""
+    result = trades.copy()
+    result["corporate_action_review"] = ""
+    result["eligible_for_summary"] = True
+    if result.empty or actions.empty:
+        return result
+    review_types = {"rights", "demerger", "merger", "other"}
+    review_actions = actions[actions["action_type"].astype(str).str.lower().isin(review_types)].copy()
+    review_actions["ex_date"] = pd.to_datetime(review_actions["ex_date"], errors="coerce")
+    review_actions = review_actions.dropna(subset=["ex_date"])
+    grouped = {symbol: frame for symbol, frame in review_actions.groupby("symbol")}
+    reasons = []
+    eligible_flags = []
+    for trade in result.itertuples(index=False):
+        events = grouped.get(str(trade.symbol).upper())
+        if events is None:
+            reasons.append("")
+            eligible_flags.append(True)
+            continue
+        entry_date = pd.Timestamp(trade.entry_date)
+        exit_date = pd.Timestamp(trade.exit_date) if pd.notna(trade.exit_date) else data_end
+        crossed = events[(events["ex_date"] > entry_date) & (events["ex_date"] <= exit_date)]
+        labels = [
+            f"{row.ex_date.date()}:{row.action_type}:{str(row.subject)[:100]}"
+            for row in crossed.itertuples(index=False)
+        ]
+        reasons.append(" | ".join(labels))
+        eligible_flags.append(not bool(labels))
+    result["corporate_action_review"] = reasons
+    result["eligible_for_summary"] = eligible_flags
+    return result
+
+
 def summarize(trades: pd.DataFrame) -> dict:
-    closed = trades[trades["status"] == "closed"] if not trades.empty else trades
+    closed_all = trades[trades["status"] == "closed"] if not trades.empty else trades
+    if not closed_all.empty and "eligible_for_summary" in closed_all:
+        closed = closed_all[closed_all["eligible_for_summary"].astype(bool)]
+    else:
+        closed = closed_all
     returns = closed["return_pct"].dropna() if not closed.empty else pd.Series(dtype=float)
     wins = returns[returns > 0]
     losses = returns[returns < 0]
@@ -147,7 +187,11 @@ def summarize(trades: pd.DataFrame) -> dict:
         "universe": "Date-aware symbols with at least one listed stock-option record on entry date",
         "costs": "Gross stock returns; brokerage, taxes, slippage and dividends excluded",
         "trades_total": int(len(trades)),
+        "closed_trades_total": int(len(closed_all)),
+        "closed_trades_excluded_corporate_action_review": int(len(closed_all) - len(closed)),
         "closed_trades": int(len(closed)),
+        "trades_flagged_for_corporate_action_review": int((~trades["eligible_for_summary"].astype(bool)).sum())
+            if not trades.empty and "eligible_for_summary" in trades else 0,
         "open_at_end_of_data": int((trades["status"] == "open_at_end_of_data").sum()) if not trades.empty else 0,
     }
     if len(returns):
@@ -201,13 +245,29 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     action_audit.to_csv(out / "corporate_actions_audit.csv", index=False)
-    review = action_audit[action_audit["parse_status"].eq("action wording requires manual review")]
+    review_types = ["rights", "demerger", "merger", "other"]
+    review = action_audit[action_audit["action_type"].astype(str).str.lower().isin(review_types)]
     review.to_csv(out / "corporate_actions_manual_review.csv", index=False)
     underlying.to_csv(out / "underlying_adjusted.csv", index=False)
-    print(f"Corporate actions fetched: {len(action_audit):,}; manual review: {len(review):,}", flush=True)
+    print(f"Corporate actions fetched: {len(action_audit):,}; split/bonus applied: "
+          f"{int(action_audit['share_factor'].notna().sum()) if not action_audit.empty else 0:,}; "
+          f"unresolved event rows: {len(review):,}", flush=True)
     trades = run_backtest_from_frame(underlying, eligible)
+    data_end = pd.to_datetime(underlying["date"]).max()
+    trades = flag_trades_crossing_unresolved_actions(trades, action_audit, data_end)
     trades.to_csv(out / "trades.csv", index=False)
     summary = summarize(trades)
+    summary["corporate_action_data_quality"] = {
+        "source_provider": ", ".join(sorted(action_audit["source_provider"].dropna().astype(str).unique()))
+            if "source_provider" in action_audit and not action_audit.empty else "NSE direct",
+        "audit_rows_for_FNO_symbols": int(len(action_audit)),
+        "split_bonus_adjustments_applied": int(action_audit["share_factor"].notna().sum())
+            if not action_audit.empty else 0,
+        "unresolved_rights_merger_demerger_other_events": int(len(review)),
+        "dividends_adjusted": False,
+        "unresolved_events_policy": "Trades spanning rights, merger, demerger or other events remain in trades.csv but are excluded from headline performance metrics pending review.",
+        "raw_prices_preserved": True,
+    }
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
 
