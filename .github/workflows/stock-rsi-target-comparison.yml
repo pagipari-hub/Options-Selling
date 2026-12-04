@@ -1,5 +1,10 @@
 name: RSI Fixed Profit Target Comparison
 on:
+  push:
+    branches: ["feature/historical-options-backtest"]
+    paths:
+      - ".github/workflows/stock-rsi-target-comparison.yml"
+      - "backtest/stock_rsi_targets.py"
   workflow_dispatch:
     inputs:
       artifact_run_id:
