@@ -57,3 +57,14 @@ python paper_watchlist.py \
 ```
 
 The collector fails the workflow if the archived prices, required NSE bhavcopies, contract/security masters or Integrated Filing listing cannot be retrieved. Missing borrowings are not converted to zero. The workflow uploads the raw collection audit, input CSVs and final watchlist as a GitHub Actions artifact.
+
+
+## Excel paper-trade journal
+
+The workflow also generates `paper-watchlist/paper-trade-journal.xlsx` with four tabs:
+- **Trade Ledger**: one row per selected setup, with manual actual entry/exit fields and formula-driven share sizing, target, holding days, gross/net P&L and returns.
+- **Signal Register**: all detected RSI signals and filter decisions, including excluded or skipped candidates.
+- **Dashboard**: closed/open trade counts, win rate, net P&L, average return/holding days, trading costs and profit factor.
+- **Rules & Methodology**: frozen strategy definitions and calculation conventions.
+
+Each trade has a ₹25,000 budget. Shares are rounded down to whole shares using the actual buy price. Charges are entered separately so net P&L is not overstated. NSE sector lookups are best-effort; the sector audit is retained and unavailable sectors are labelled rather than guessed. The workbook is a paper-trading log only.
