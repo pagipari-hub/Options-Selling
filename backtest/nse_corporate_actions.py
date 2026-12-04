@@ -86,34 +86,45 @@ def _normalize_mirror_action(row: dict) -> dict:
 
 
 def _fetch_tejhq_actions(start: date, end: date, symbols: list[str]) -> pd.DataFrame:
+    """Bulk-load annual NSE action parquet files mirrored from the exchange feed."""
+    from io import BytesIO
+
+    wanted = set(symbols)
     session = requests.Session()
-    session.headers.update({"User-Agent": HEADERS["User-Agent"], "Accept": "application/json"})
-    rows: list[dict] = []
-    errors: list[str] = []
+    session.headers.update({"User-Agent": HEADERS["User-Agent"], "Accept": "*/*"})
+    rows: list[pd.DataFrame] = []
     try:
-        for index, symbol in enumerate(sorted(set(symbols))):
-            try:
-                response = session.get(f"https://api.tejhq.dev/v1/actions/{symbol}", timeout=25)
-                response.raise_for_status()
-                payload = response.json()
-                records = payload.get("data", []) if isinstance(payload, dict) else payload
-                if not isinstance(records, list):
-                    raise ValueError("unexpected actions response shape")
-                for row in records:
-                    normalized = _normalize_mirror_action(row)
-                    ex_date = normalized["ex_date"]
-                    if pd.notna(ex_date) and start <= ex_date.date() <= end:
-                        rows.append(normalized)
-            except (requests.RequestException, ValueError, TypeError) as exc:
-                errors.append(f"{symbol}: {exc}")
-            if (index + 1) % 50 == 0:
-                print(f"Corporate-action mirror: queried {index + 1}/{len(set(symbols))} symbols", flush=True)
-            time.sleep(0.05)
+        for year in range(start.year, end.year + 1):
+            url = f"https://huggingface.co/datasets/tejhq/indian-markets/resolve/main/actions/nse_{year}.parquet"
+            response = session.get(url, timeout=60)
+            response.raise_for_status()
+            frame = pd.read_parquet(BytesIO(response.content))
+            required = {"symbol", "ex_date", "type"}
+            missing = required.difference(frame.columns)
+            if missing:
+                raise ValueError(f"TejHQ actions {year} missing columns: {sorted(missing)}")
+            frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
+            frame["ex_date"] = pd.to_datetime(frame["ex_date"], errors="coerce", utc=True).dt.tz_localize(None)
+            frame = frame[
+                frame["symbol"].isin(wanted)
+                & frame["ex_date"].between(pd.Timestamp(start), pd.Timestamp(end))
+            ].copy()
+            for col in ("ratio_num", "ratio_den", "face_value_from", "face_value_to",
+                        "raw_subject", "isin", "company"):
+                if col not in frame:
+                    frame[col] = None
+            parsed = frame.apply(lambda row: _normalize_mirror_action(row.to_dict()), axis=1)
+            normalized = pd.DataFrame(parsed.tolist())
+            if not normalized.empty:
+                normalized["source_provider"] = "TejHQ Hugging Face mirror of NSE corporate-action feed"
+                rows.append(normalized)
+            print(f"Corporate-action mirror {year}: {len(frame):,} matching events", flush=True)
     finally:
         session.close()
-    if errors:
-        raise RuntimeError("TejHQ corporate-action mirror incomplete: " + "; ".join(errors[:20]))
-    return pd.DataFrame(rows)
+    if not rows:
+        return pd.DataFrame(columns=["symbol", "series", "subject", "exDate", "ex_date",
+                                     "action_type", "share_factor", "parse_status", "source_provider"])
+    return pd.concat(rows, ignore_index=True)
 
 
 def fetch_actions(start: date, end: date, symbols: list[str] | None = None,
