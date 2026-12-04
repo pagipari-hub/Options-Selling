@@ -130,13 +130,16 @@ def download_market_inputs(as_of: date, archive_underlying: str, out: Path) -> t
     for col in ("TckrSymb", "OptnTp"):
         if col not in contracts.columns:
             raise ValueError(f"NSE F&O contract master missing {col}; columns={list(contracts.columns)}")
-    for col in ("TckrSymb", "SctyNm", "SctySrs"):
+    for col in ("TckrSymb", "SctySrs"):
         if col not in securities.columns:
             raise ValueError(f"NSE CM security master missing {col}; columns={list(securities.columns)}")
+    name_col = next((c for c in ("FinInstrmNm", "SctyNm", "SecurityName") if c in securities.columns), None)
+    if name_col is None:
+        raise ValueError(f"NSE CM security master has no recognised issuer-name column; columns={list(securities.columns)}")
 
     equity = securities[securities.SctySrs.astype(str).str.upper().eq("EQ")].copy()
     equity["symbol"] = equity.TckrSymb.astype(str).str.strip().str.upper()
-    equity["company_name"] = equity.SctyNm.astype(str).str.strip()
+    equity["company_name"] = equity[name_col].astype(str).str.strip()
     stock_options = contracts[
         contracts.OptnTp.astype(str).str.upper().isin({"CE", "PE"})
     ].copy()
@@ -206,29 +209,35 @@ def fetch_integrated_filings(
             "page": 1,
             "size": 100,
         }
-        response = session.get(
-            NSE_API, params=params,
-            headers={"Referer": FILING_REFERER}, timeout=60,
-        )
-        response.raise_for_status()
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise RuntimeError(
-                f"NSE Integrated Filing endpoint returned non-JSON for {symbol} "
-                f"(HTTP {response.status_code})"
-            ) from exc
-        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-            raise RuntimeError(
-                f"Unexpected NSE Integrated Filing response for {symbol}: {str(payload)[:500]}"
+        page = 1
+        symbol_rows = []
+        while True:
+            params["page"] = page
+            response = session.get(
+                NSE_API, params=params,
+                headers={"Referer": FILING_REFERER}, timeout=60,
             )
-        batch = payload["data"]
-        rows.extend(batch)
-        total = int(payload.get("totalCount", len(batch)))
-        if len(batch) < total:
-            # A stock with more than 100 filings since 2025 is unusual. Do not
-            # silently use an incomplete filing history.
-            raise RuntimeError(f"NSE returned more than 100 filings for {symbol}; pagination required")
+            response.raise_for_status()
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"NSE Integrated Filing endpoint returned non-JSON for {symbol} "
+                    f"(HTTP {response.status_code})"
+                ) from exc
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                raise RuntimeError(
+                    f"Unexpected NSE Integrated Filing response for {symbol}: {str(payload)[:500]}"
+                )
+            batch = payload["data"]
+            symbol_rows.extend(batch)
+            total = int(payload.get("totalCount", len(symbol_rows)))
+            if not batch or len(symbol_rows) >= total:
+                break
+            page += 1
+            if page > 20:
+                raise RuntimeError(f"NSE Integrated Filing pagination exceeded 20 pages for {symbol}")
+        rows.extend(symbol_rows)
     if not rows:
         raise RuntimeError("NSE Integrated Filing returned no financial filings for the F&O universe")
     return rows
@@ -270,7 +279,7 @@ def build_fundamentals(
             available = filing["_available"]
             quarter_end = str(filing.get("qe_Date") or "")
             xbrl_url = str(filing.get("xbrl") or "")
-            if xbrl_url:
+            if xbrl_url and company_type != "BANK":
                 try:
                     response = session.get(xbrl_url, timeout=60)
                     response.raise_for_status()
