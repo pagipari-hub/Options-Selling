@@ -21,6 +21,36 @@ def test_entry_is_cross_above_nine_day_rsi_average_not_persisting_above():
     assert not bool(signals.entry_signal.iloc[11])
 
 
+
+def test_entry_cross_with_rsi_below_60_is_rejected():
+    # A fresh cross occurs at index 9, but RSI is only 58.
+    rsi = pd.Series([50.0] * 9 + [58.0, 61.0, 62.0])
+    signals = signal_columns(rsi)
+    assert not bool(signals.entry_signal.iloc[9])
+
+
+def test_entry_cross_with_rsi_above_60_is_accepted():
+    # A fresh cross occurs at index 9 and RSI is strictly above 60.
+    rsi = pd.Series([50.0] * 9 + [61.0, 62.0, 63.0])
+    signals = signal_columns(rsi)
+    assert bool(signals.entry_signal.iloc[9])
+
+
+def test_rsi_above_60_without_fresh_average_crossover_is_rejected():
+    # RSI is already above its rolling average before the final observation.
+    rsi = pd.Series([50.0] * 9 + [61.0, 62.0, 63.0, 64.0])
+    signals = signal_columns(rsi)
+    assert bool(signals.entry_signal.iloc[9])
+    assert not bool(signals.entry_signal.iloc[10])
+    assert not bool(signals.entry_signal.iloc[11])
+
+
+def test_rsi_exactly_60_does_not_pass_strict_entry_filter():
+    # Build a valid average crossover at exactly 60; threshold is strictly > 60.
+    rsi = pd.Series([50.0] * 9 + [60.0, 61.0, 62.0])
+    signals = signal_columns(rsi)
+    assert not bool(signals.entry_signal.iloc[9])
+
 def test_exit_requires_crossing_down_through_65():
     rsi = pd.Series([60.0, 66.0, 67.0, 64.0, 63.0, 62.0])
     signals = signal_columns(rsi)
