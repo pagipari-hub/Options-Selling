@@ -70,3 +70,22 @@ def test_no_weekly_signal_means_no_trades():
     weekly = make_weekly_bars(daily)
     trades = run_fixed_target(daily, weekly, {("ABC", "2024-01-08")}, 5.0)
     assert trades.empty
+
+
+
+def test_fresh_signal_on_exit_week_can_enter_following_week():
+    daily = _daily([
+        ("2024-01-01", "ABC", 100, 101, 99, 100),
+        ("2024-01-08", "ABC", 100, 101, 99, 100),
+        ("2024-01-09", "ABC", 106, 108, 105, 107),
+        ("2024-01-15", "ABC", 108, 109, 107, 108),
+    ])
+    weekly = make_weekly_bars(daily)
+    weekly.loc[0, "entry_signal"] = True
+    weekly.loc[1, "entry_signal"] = True
+    eligible = {("ABC", "2024-01-08"), ("ABC", "2024-01-15")}
+    trades = run_fixed_target(daily, weekly, eligible, 5.0)
+    assert len(trades) == 2
+    assert trades.iloc[0].exit_date == "2024-01-09"
+    assert trades.iloc[1].entry_date == "2024-01-15"
+    assert trades.iloc[1].status == "open_at_end_of_data"
