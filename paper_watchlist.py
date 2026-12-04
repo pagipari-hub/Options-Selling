@@ -103,12 +103,14 @@ def build_watchlist(
             "debt_free": bool(is_debt_free),
             "debt_filter_status": (
                 "bank_exempt" if is_bank
+                else "unknown_company_type" if company_type not in {"NON_BANK"}
                 else "eligible_zero_borrowings" if is_debt_free
                 else "missing_fundamentals" if symbol not in debt_map or pd.isna(borrowings)
                 else "has_borrowings"
             ),
             "universe_status": (
                 "eligible_bank_exempt" if is_bank
+                else "unknown_company_type" if company_type not in {"NON_BANK"}
                 else "eligible" if is_debt_free
                 else "missing_fundamentals" if symbol not in debt_map or pd.isna(borrowings)
                 else "has_borrowings"
@@ -183,10 +185,11 @@ def build_watchlist(
 
     audit["selection_status"] = "excluded"
     audit.loc[~audit.fno_eligible, "selection_status"] = "not_current_fno"
-    audit.loc[audit.fno_eligible & ~audit.is_bank & audit.total_borrowings.isna(), "selection_status"] = "missing_fundamentals"
-    audit.loc[audit.fno_eligible & ~audit.is_bank & audit.total_borrowings.notna() & ~audit.debt_free, "selection_status"] = "has_borrowings"
+    audit.loc[audit.fno_eligible & ~audit.is_bank & ~audit.company_type.eq("NON_BANK"), "selection_status"] = "unknown_company_type"
+    audit.loc[audit.fno_eligible & audit.company_type.eq("NON_BANK") & audit.total_borrowings.isna(), "selection_status"] = "missing_fundamentals"
+    audit.loc[audit.fno_eligible & audit.company_type.eq("NON_BANK") & audit.total_borrowings.notna() & ~audit.debt_free, "selection_status"] = "has_borrowings"
     audit.loc[audit.fno_eligible & audit.is_bank, "selection_status"] = "bank_exempt"
-    valid = audit[audit.fno_eligible & (audit.is_bank | audit.debt_free)].copy()
+    valid = audit[audit.fno_eligible & (audit.is_bank | (audit.company_type.eq("NON_BANK") & audit.debt_free))].copy()
     valid = valid.sort_values(["weekly_rsi14", "symbol"], ascending=[False, True])
     selected_symbols = set(valid.head(limit).symbol)
     audit.loc[audit.symbol.isin(selected_symbols), "selection_status"] = "selected"
