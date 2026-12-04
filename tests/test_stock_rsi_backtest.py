@@ -14,7 +14,7 @@ def test_rsi_is_50_for_flat_series():
 
 
 def test_entry_is_cross_above_nine_day_rsi_average_not_persisting_above():
-    rsi = pd.Series([50.0] * 9 + [60.0, 61.0, 62.0])
+    rsi = pd.Series([50.0] * 9 + [61.0, 62.0, 63.0])
     signals = signal_columns(rsi)
     assert bool(signals.entry_signal.iloc[9])
     assert not bool(signals.entry_signal.iloc[10])
