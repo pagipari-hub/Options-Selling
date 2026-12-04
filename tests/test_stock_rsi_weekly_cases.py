@@ -127,3 +127,18 @@ def test_fixed_target_hit_rate_uses_all_eligible_trades_including_open_positions
     assert summary["eligible_trades_including_open"] == 2
     assert summary["target_hits"] == 1
     assert summary["target_hit_rate_pct_of_eligible_trades"] == 50.0
+
+
+def test_trailing_case_skips_entry_when_initial_stop_was_already_breached():
+    daily = _daily([
+        ("2024-01-01", "ABC", 100, 101, 95, 100),
+        ("2024-01-08", "ABC", 94, 96, 93, 95),
+        ("2024-01-15", "ABC", 97, 99, 96, 98),
+    ])
+    weekly = make_weekly_bars(daily)
+    weekly.loc[0, "entry_signal"] = True
+    eligible = {("ABC", "2024-01-08")}
+    trades = run_weekly_trail(daily, weekly, eligible)
+    assert len(trades) == 1
+    assert trades.iloc[0].status == "skipped_at_entry_stop_breached"
+    assert trades.iloc[0].exit_reason == "STOP_ALREADY_BREACHED_AT_ENTRY"
