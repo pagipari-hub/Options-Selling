@@ -184,6 +184,27 @@ def run_weekly_trail(
             entry_idx = date_to_daily[entry_date]
             entry_price = float(dg.iloc[entry_idx].open)
             initial_stop = float(signal.low)
+            if entry_price <= initial_stop:
+                # The protective stop was already breached before the next-week
+                # entry could occur; record the skipped signal, not a zero-return trade.
+                rows.append({
+                    "case": "WEEKLY_LOW_TRAIL_AFTER_2_PCT",
+                    "symbol": symbol,
+                    "signal_week_end": pd.Timestamp(signal.last_date).date().isoformat(),
+                    "entry_date": entry_date.date().isoformat(),
+                    "entry_price": entry_price,
+                    "initial_stop": initial_stop,
+                    "trail_activated": False,
+                    "trail_activation_date": None,
+                    "exit_date": entry_date.date().isoformat(),
+                    "exit_price": None,
+                    "exit_reason": "STOP_ALREADY_BREACHED_AT_ENTRY",
+                    "holding_sessions": 0,
+                    "return_pct": None,
+                    "status": "skipped_at_entry_stop_breached",
+                })
+                i += 1
+                continue
             stop = initial_stop
             activated = False
             exit_idx = None
@@ -248,10 +269,12 @@ def run_weekly_trail(
 
 
 def summarize_case(trades: pd.DataFrame, case_name: str) -> dict:
-    closed = trades[trades.status.eq("closed")] if not trades.empty else trades
-    eligible_trades = trades[trades.eligible_for_summary.astype(bool)] if (
-        not trades.empty and "eligible_for_summary" in trades.columns
-    ) else trades
+    skipped = trades[trades.status.eq("skipped_at_entry_stop_breached")] if not trades.empty else trades
+    taken_trades = trades[~trades.status.eq("skipped_at_entry_stop_breached")] if not trades.empty else trades
+    closed = taken_trades[taken_trades.status.eq("closed")] if not taken_trades.empty else taken_trades
+    eligible_trades = taken_trades[taken_trades.eligible_for_summary.astype(bool)] if (
+        not taken_trades.empty and "eligible_for_summary" in taken_trades.columns
+    ) else taken_trades
     clean = closed[closed.eligible_for_summary.astype(bool)] if (
         not closed.empty and "eligible_for_summary" in closed.columns
     ) else closed
@@ -259,11 +282,12 @@ def summarize_case(trades: pd.DataFrame, case_name: str) -> dict:
     wins, losses = returns[returns > 0], returns[returns < 0]
     summary = {
         "case": case_name,
-        "total_trades": int(len(trades)),
+        "total_trades": int(len(taken_trades)),
+        "signals_skipped_initial_stop_breached_at_entry": int(len(skipped)),
         "eligible_trades_including_open": int(len(eligible_trades)),
         "closed_trades": int(len(closed)),
         "closed_excluded_corporate_action_review": int(len(closed) - len(clean)),
-        "open_at_end": int((trades.status == "open_at_end_of_data").sum()) if not trades.empty else 0,
+        "open_at_end": int((taken_trades.status == "open_at_end_of_data").sum()) if not taken_trades.empty else 0,
         "open_at_end_eligible": int((eligible_trades.status == "open_at_end_of_data").sum()) if not eligible_trades.empty else 0,
         "win_rate_pct": round(float((returns > 0).mean() * 100), 2) if len(returns) else None,
         "average_return_pct": round(float(returns.mean()), 4) if len(returns) else None,
