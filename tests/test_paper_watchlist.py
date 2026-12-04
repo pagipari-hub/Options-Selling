@@ -30,9 +30,10 @@ def make_inputs(symbol="ABC", rsi_setup=True):
 def test_rejects_non_fno_and_nonzero_borrowings():
     ohlc, fno, fundamentals = make_inputs()
     fno.loc[0, "symbol"] = "OTHER"
-    selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+    selected, audit, universe = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
     assert "not_current_fno" in set(audit.selection_status)
+    assert len(universe) == 1
 
 
 def test_rejects_nonzero_borrowings():
@@ -41,6 +42,7 @@ def test_rejects_nonzero_borrowings():
     selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
     assert "has_borrowings" in set(audit.selection_status)
+    assert universe.iloc[0].universe_status == "has_borrowings"
 
 
 def test_rejects_future_fundamental_information():
@@ -49,6 +51,7 @@ def test_rejects_future_fundamental_information():
     selected, audit = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
     assert selected.empty
     assert "missing_fundamentals" in set(audit.selection_status)
+    assert universe.iloc[0].universe_status == "missing_fundamentals"
 
 
 def test_rejects_stale_fno_snapshot():
@@ -59,6 +62,6 @@ def test_rejects_stale_fno_snapshot():
 
 def test_maximum_batch_is_ten_and_does_not_pad():
     ohlc, fno, fundamentals = make_inputs()
-    selected, _ = build_watchlist(ohlc, fno, fundamentals, "2025-09-05", limit=10, min_batch=7)
+    selected, _, _ = build_watchlist(ohlc, fno, fundamentals, "2025-09-05", limit=10, min_batch=7)
     assert len(selected) <= 10
     assert selected.empty or selected["rank"].tolist() == list(range(1, len(selected) + 1))
