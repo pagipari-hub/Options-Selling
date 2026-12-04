@@ -25,7 +25,7 @@ HEADERS = [
     "Gross P&L (₹)", "Trading Costs (₹)", "Net P&L (₹)",
     "Net Return %", "Nifty Return %", "Relative Return %",
     "Max Adverse Move %", "Max Favourable Move %", "Entry Check",
-    "Notes",
+    "Notes", "Sector Lookup Status", "Company Type", "Total Borrowings (₹)",
 ]
 
 
@@ -200,6 +200,9 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
     }
     for col, width in widths.items():
         ledger.column_dimensions[col].width = width
+    ledger.column_dimensions["AF"].width = 22
+    ledger.column_dimensions["AG"].width = 16
+    ledger.column_dimensions["AH"].width = 22
     for col in range(1, signal.max_column + 1):
         signal.column_dimensions[signal.cell(1, col).column_letter].width = 22
     dash.column_dimensions["A"].width = 34
@@ -236,7 +239,7 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
             f"X2:X{max(501, ledger.max_row)}",
             CellIsRule(operator="lessThan", formula=["0"], fill=PatternFill("solid", fgColor="FCE4D6")),
         )
-        table = Table(displayName="TradeLedger", ref=f"A1:AE{max(2, ledger.max_row)}")
+        table = Table(displayName="TradeLedger", ref=f"A1:AH{max(2, ledger.max_row)}")
         table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True, showColumnStripes=False)
         ledger.add_table(table)
 
