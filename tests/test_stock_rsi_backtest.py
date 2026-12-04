@@ -91,3 +91,25 @@ def test_multiple_actions_compound():
     ])
     adjusted, _ = apply_price_adjustments(prices, actions)
     assert adjusted["adj_close"].tolist() == [25.0, 50.0, 100.0]
+
+
+from backtest.nse_corporate_actions import _normalize_mirror_action
+
+
+def test_normalize_mirror_structured_bonus_action():
+    action = _normalize_mirror_action({
+        "symbol": "ABC", "type": "bonus", "ratio_num": 1, "ratio_den": 1,
+        "ex_date": "2022-01-01", "raw_subject": "Bonus 1:1",
+    })
+    assert action["share_factor"] == 2.0
+    assert action["action_type"] == "bonus"
+    assert action["source_provider"] == "TejHQ mirror of NSE corporate-action feed"
+
+
+def test_normalize_mirror_excludes_demerger_from_price_scaling():
+    action = _normalize_mirror_action({
+        "symbol": "ABC", "type": "demerger", "ex_date": "2022-01-01",
+        "raw_subject": "Demerger",
+    })
+    assert action["share_factor"] is None
+    assert action["parse_status"].startswith("excluded")
