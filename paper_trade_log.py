@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pandas as pd
 import requests
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.formula.translate import Translator
+from copy import copy
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -77,7 +79,7 @@ def lookup_nse_sectors(symbols: list[str]) -> tuple[dict[str, dict[str, str]], l
     return found, audit
 
 
-def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: str, output_path: str) -> None:
+def _build_fresh_workbook(watchlist_path: str, universe_detail_path: str, audit_path: str, output_path: str) -> None:
     watch = pd.read_csv(watchlist_path)
     detail = pd.read_csv(universe_detail_path)
     audit = pd.read_csv(audit_path)
@@ -270,3 +272,142 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def _copy_sheet_values(source, target):
+    """Replace target contents with source contents, retaining workbook-level sheet identity."""
+    for row in target.iter_rows():
+        for cell in row:
+            cell.value = None
+    for row in source.iter_rows():
+        for cell in row:
+            dest = target.cell(row=cell.row, column=cell.column, value=cell.value)
+            if cell.has_style:
+                dest._style = copy(cell._style)
+            if cell.number_format:
+                dest.number_format = cell.number_format
+            if cell.alignment:
+                dest.alignment = copy(cell.alignment)
+            if cell.protection:
+                dest.protection = copy(cell.protection)
+            if cell.hyperlink:
+                dest._hyperlink = copy(cell.hyperlink)
+            if cell.comment:
+                dest.comment = copy(cell.comment)
+    for key, dim in source.column_dimensions.items():
+        target.column_dimensions[key].width = dim.width
+        target.column_dimensions[key].hidden = dim.hidden
+    for key, dim in source.row_dimensions.items():
+        target.row_dimensions[key].height = dim.height
+    target.freeze_panes = source.freeze_panes
+    target.sheet_view.showGridLines = source.sheet_view.showGridLines
+    target.auto_filter.ref = source.auto_filter.ref
+    for validation in source.data_validations.dataValidation:
+        target.add_data_validation(copy(validation))
+    for rng in source.merged_cells.ranges:
+        target.merge_cells(str(rng))
+
+
+def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: str, output_path: str) -> None:
+    """Append this run to the durable journal without overwriting user-entered trade data.
+
+    A date-specific weekly sheet is refreshed idempotently; historical weekly sheets
+    and existing Trade Ledger manual fields are retained.
+    """
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not out.exists():
+        _build_fresh_workbook(watchlist_path, universe_detail_path, audit_path, output_path)
+        # First run also gets a dated snapshot tab.
+        wb = load_workbook(out)
+        ledger = wb["Trade Ledger"]
+        signal_dates = [ledger.cell(r, 6).value for r in range(2, ledger.max_row + 1) if ledger.cell(r, 6).value]
+        if signal_dates:
+            asof = max(pd.to_datetime(x).date() for x in signal_dates)
+            name = f"Week {asof:%Y-%m-%d}"
+            ws = wb.create_sheet(name)
+            for row in ledger.iter_rows(values_only=True):
+                ws.append(list(row))
+            for cell in ws[1]:
+                cell._style = copy(ledger.cell(1, cell.column)._style)
+            ws.freeze_panes = "A2"
+            ws.auto_filter.ref = ws.dimensions
+        wb.save(out)
+        return
+
+    # Build a clean staging workbook using the exact same data preparation and formulas.
+    staging = out.with_name(out.stem + ".staging.xlsx")
+    _build_fresh_workbook(watchlist_path, universe_detail_path, audit_path, str(staging))
+    existing = load_workbook(out)
+    fresh = load_workbook(staging, data_only=False)
+
+    # Preserve the permanent master ledger and append only previously unseen Trade IDs.
+    old_ledger = existing["Trade Ledger"]
+    new_ledger = fresh["Trade Ledger"]
+    known_ids = {str(old_ledger.cell(r, 1).value) for r in range(2, old_ledger.max_row + 1) if old_ledger.cell(r, 1).value}
+    for source_row in range(2, new_ledger.max_row + 1):
+        trade_id = new_ledger.cell(source_row, 1).value
+        if not trade_id or str(trade_id) in known_ids:
+            continue
+        dest_row = old_ledger.max_row + 1
+        for col in range(1, new_ledger.max_column + 1):
+            source = new_ledger.cell(source_row, col)
+            dest = old_ledger.cell(dest_row, col, source.value)
+            if source.has_style:
+                dest._style = copy(source._style)
+            dest.number_format = source.number_format
+        # Extend formulas from the staging row to the actual appended row.
+        for col in range(1, new_ledger.max_column + 1):
+            cell = old_ledger.cell(dest_row, col)
+            if isinstance(cell.value, str) and cell.value.startswith("="):
+                cell.value = Translator(cell.value, origin=cell.coordinate).translate_formula(cell.coordinate)
+        known_ids.add(str(trade_id))
+
+    # Keep the ledger's Excel table and validations covering appended records.
+    if "TradeLedger" in old_ledger.tables:
+        old_ledger.tables["TradeLedger"].ref = f"A1:AH{max(2, old_ledger.max_row)}"
+    for dv in old_ledger.data_validations.dataValidation:
+        if str(dv.sqref).startswith("B2:"):
+            dv.sqref = f"B2:B{max(501, old_ledger.max_row)}"
+        elif str(dv.sqref).startswith("T2:"):
+            dv.sqref = f"T2:T{max(501, old_ledger.max_row)}"
+
+    # Append signal-audit rows without duplicating rows already recorded.
+    old_signal = existing["Signal Register"]
+    new_signal = fresh["Signal Register"]
+    old_headers = [c.value for c in old_signal[1]]
+    new_headers = [c.value for c in new_signal[1]]
+    if old_headers == new_headers:
+        seen = {tuple(old_signal.cell(r, c).value for c in range(1, old_signal.max_column + 1)) for r in range(2, old_signal.max_row + 1)}
+        for vals in new_signal.iter_rows(min_row=2, values_only=True):
+            row_values = tuple(vals)
+            if row_values not in seen:
+                old_signal.append(list(row_values))
+                seen.add(row_values)
+
+    # Create or refresh one date-specific worksheet. Re-running the same date is idempotent.
+    dates = [new_ledger.cell(r, 6).value for r in range(2, new_ledger.max_row + 1) if new_ledger.cell(r, 6).value]
+    if dates:
+        asof = max(pd.to_datetime(x).date() for x in dates)
+        week_name = f"Week {asof:%Y-%m-%d}"
+        if week_name in existing.sheetnames:
+            del existing[week_name]
+        week = existing.create_sheet(week_name)
+        _copy_sheet_values(new_ledger, week)
+        week.freeze_panes = "A2"
+        week.auto_filter.ref = week.dimensions
+
+    # Refresh calculated dashboard and methodology, while retaining the user's ledger.
+    for sheet_name in ("Dashboard", "Rules & Methodology"):
+        if sheet_name in existing.sheetnames and sheet_name in fresh.sheetnames:
+            _copy_sheet_values(fresh[sheet_name], existing[sheet_name])
+    # Dashboard ranges cover the full practical journal capacity.
+    dash = existing["Dashboard"]
+    for row in range(1, dash.max_row + 1):
+        for col in range(1, dash.max_column + 1):
+            cell = dash.cell(row, col)
+            if isinstance(cell.value, str) and "Trade Ledger" in cell.value:
+                cell.value = cell.value.replace("$501", "$10001")
+
+    existing.save(out)
+    staging.unlink(missing_ok=True)
