@@ -30,7 +30,7 @@ HEADERS = [
     "Gross P&L (₹)", "Trading Costs (₹)", "Net P&L (₹)",
     "Net Return %", "Nifty Return %", "Relative Return %",
     "Max Adverse Move %", "Max Favourable Move %", "Entry Check",
-    "Notes", "Sector Lookup Status", "Company Type", "Total Borrowings (₹)",
+    "Notes", "Sector Lookup Status", "Company Type", "Total Borrowings (₹)", "Next Session Open (₹)",
 ]
 
 
@@ -128,7 +128,7 @@ def _build_fresh_workbook(watchlist_path: str, universe_detail_path: str, audit_
             None, None, None, None, None, None, None,
             row.get("sector_source_status", "not_checked"),
             row.get("company_type", "UNKNOWN"),
-            row.get("total_borrowings"),
+            row.get("total_borrowings"), None,
         ])
 
     # Formula columns are intentionally calculated in Excel so manual entry
@@ -143,7 +143,7 @@ def _build_fresh_workbook(watchlist_path: str, universe_detail_path: str, audit_
         ledger[f"X{r}"] = f'=IF(V{r}="","",V{r}-IF(W{r}="",0,W{r}))'
         ledger[f"Y{r}"] = f'=IF(OR(X{r}="",O{r}="",O{r}=0),"",X{r}/O{r})'
         ledger[f"AA{r}"] = f'=IF(OR(Y{r}="",Z{r}=""),"",Y{r}-Z{r})'
-        ledger[f"AD{r}"] = f'=IF(L{r}="","",IF(L{r}<=I{r},"SKIP - entry at/below Week-1 low","OK"))'
+        ledger[f"AD{r}"] = f'=IF(AI{r}="","PENDING - opening price required",IF(AI{r}<=I{r},"SKIP - open at/below Week-1 low","OK"))'
 
     signal = wb.create_sheet("Signal Register")
     signal_headers = list(audit.columns)
@@ -215,6 +215,7 @@ def _build_fresh_workbook(watchlist_path: str, universe_detail_path: str, audit_
     ledger.column_dimensions["AF"].width = 22
     ledger.column_dimensions["AG"].width = 16
     ledger.column_dimensions["AH"].width = 22
+    ledger.column_dimensions["AI"].width = 22
     for col in range(1, signal.max_column + 1):
         signal.column_dimensions[signal.cell(1, col).column_letter].width = 22
     dash.column_dimensions["A"].width = 34
@@ -228,7 +229,7 @@ def _build_fresh_workbook(watchlist_path: str, universe_detail_path: str, audit_
     for r in range(2, ledger.max_row + 1):
         for col in ("F", "J", "K", "R"):
             ledger[f"{col}{r}"].number_format = "dd-mmm-yyyy"
-        for col in ("L", "M", "O", "P", "Q", "S", "V", "W", "X"):
+        for col in ("L", "M", "O", "P", "Q", "S", "V", "W", "X", "AI"):
             ledger[f"{col}{r}"].number_format = '₹#,##0.00;[Red]-₹#,##0.00'
         for col in ("Y", "Z", "AA", "AB", "AC", "G", "H"):
             ledger[f"{col}{r}"].number_format = "0.00%"
@@ -251,7 +252,7 @@ def _build_fresh_workbook(watchlist_path: str, universe_detail_path: str, audit_
             f"X2:X{max(501, ledger.max_row)}",
             CellIsRule(operator="lessThan", formula=["0"], fill=PatternFill("solid", fgColor="FCE4D6")),
         )
-        table = Table(displayName="TradeLedger", ref=f"A1:AH{max(2, ledger.max_row)}")
+        table = Table(displayName="TradeLedger", ref=f"A1:AI{max(2, ledger.max_row)}")
         table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True, showColumnStripes=False)
         ledger.add_table(table)
 
@@ -362,6 +363,14 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
     # Preserve the permanent master ledger and append only previously unseen Trade IDs.
     old_ledger = existing["Trade Ledger"]
     new_ledger = fresh["Trade Ledger"]
+
+    # Add new trailing journal columns without shifting or overwriting user-entered fields.
+    for col in range(old_ledger.max_column + 1, new_ledger.max_column + 1):
+        source_header = new_ledger.cell(1, col)
+        target_header = old_ledger.cell(1, col, source_header.value)
+        if source_header.has_style:
+            target_header._style = copy(source_header._style)
+        target_header.number_format = source_header.number_format
     known_ids = {str(old_ledger.cell(r, 1).value) for r in range(2, old_ledger.max_row + 1) if old_ledger.cell(r, 1).value}
     for source_row in range(2, new_ledger.max_row + 1):
         trade_id = new_ledger.cell(source_row, 1).value
@@ -380,7 +389,14 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
 
     # Keep the ledger's Excel table and validations covering appended records.
     if "TradeLedger" in old_ledger.tables:
-        old_ledger.tables["TradeLedger"].ref = f"A1:AH{max(2, old_ledger.max_row)}"
+        old_ledger.tables["TradeLedger"].ref = f"A1:AI{max(2, old_ledger.max_row)}"
+
+    # Entry eligibility is determined by the next-session OPEN, not a later manual fill.
+    for r in range(2, old_ledger.max_row + 1):
+        old_ledger[f"AD{r}"] = (
+            f'=IF(AI{r}="","PENDING - opening price required",'
+            f'IF(AI{r}<=I{r},"SKIP - open at/below Week-1 low","OK"))'
+        )
     for dv in old_ledger.data_validations.dataValidation:
         if str(dv.sqref).startswith("B2:"):
             dv.sqref = f"B2:B{max(501, old_ledger.max_row)}"
