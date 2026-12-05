@@ -98,6 +98,24 @@ jobs:
             --as-of "${{ inputs.as_of || '2026-12-04' }}" \
             --limit "${{ inputs.limit || '10' }}" \
             --out paper-watchlist
+      - name: Restore previous journal for initial migration
+        if: hashFiles('journal/paper-trade-journal.xlsx') == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: weekly-rsi-paper-watchlist-2026-12-04
+          run-id: 47415643347
+          github-token: ${{ github.token }}
+          path: journal-bootstrap
+      - name: Seed persistent journal from previous artifact
+        if: hashFiles('journal/paper-trade-journal.xlsx') == ''
+        run: |
+          mkdir -p journal
+          if [ -s journal-bootstrap/paper-watchlist/paper-trade-journal.xlsx ]; then
+            cp journal-bootstrap/paper-watchlist/paper-trade-journal.xlsx journal/paper-trade-journal.xlsx
+          else
+            echo "Expected prior journal workbook was not found in bootstrap artifact."
+            exit 1
+          fi
       - name: Create Excel paper-trade journal
         run: |
           python paper_trade_log.py \
