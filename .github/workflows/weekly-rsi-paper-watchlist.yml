@@ -1,3 +1,4 @@
+# Paper-only data collection and journaling; this workflow never places broker orders.
 name: Weekly RSI Debt-Free F&O Paper Watchlist
 
 on:
