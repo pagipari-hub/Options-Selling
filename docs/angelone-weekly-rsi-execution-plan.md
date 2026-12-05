@@ -1,6 +1,14 @@
 # Angel One execution plan — weekly RSI stock strategy
 
-Status: implementation planning / pre-production. Live order placement is disabled.
+Status: paper-trading development. Angel One automation and static-IP hosting are deferred; no broker orders are sent by this project at this stage.
+
+## Current delivery decision
+
+- Continue building and validating the weekly RSI paper-trading data pipeline on GitHub Actions.
+- Record hypothetical entries, exits, skips, stop levels, targets, costs and performance in the paper journal.
+- When the strategy is eventually approved for live use, the user will place orders manually at first. The journal will record the actual manually entered fill details.
+- Do not add Angel One order placement, broker credentials, static-IP hosting or automated live execution as a dependency for paper-trading delivery.
+- Revisit broker automation only as a separate future milestone after the paper process has demonstrated reliable results and the user explicitly chooses to pursue it.
 
 ## Scope
 
