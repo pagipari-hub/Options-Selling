@@ -353,14 +353,11 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
         for col in range(1, new_ledger.max_column + 1):
             source = new_ledger.cell(source_row, col)
             dest = old_ledger.cell(dest_row, col, source.value)
+            if isinstance(source.value, str) and source.value.startswith("="):
+                dest.value = Translator(source.value, origin=source.coordinate).translate_formula(dest.coordinate)
             if source.has_style:
                 dest._style = copy(source._style)
             dest.number_format = source.number_format
-        # Extend formulas from the staging row to the actual appended row.
-        for col in range(1, new_ledger.max_column + 1):
-            cell = old_ledger.cell(dest_row, col)
-            if isinstance(cell.value, str) and cell.value.startswith("="):
-                cell.value = Translator(cell.value, origin=cell.coordinate).translate_formula(cell.coordinate)
         known_ids.add(str(trade_id))
 
     # Keep the ledger's Excel table and validations covering appended records.
@@ -407,7 +404,7 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
         for col in range(1, dash.max_column + 1):
             cell = dash.cell(row, col)
             if isinstance(cell.value, str) and "Trade Ledger" in cell.value:
-                cell.value = cell.value.replace("$501", "$10001")
+                cell.value = cell.value.replace("501", "10001")
 
     existing.save(out)
     staging.unlink(missing_ok=True)
