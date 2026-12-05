@@ -39,6 +39,17 @@ def test_requires_both_borrowings_components_when_no_aggregate():
     assert status == "sum_current_noncurrent"
 
 
+def test_recognizes_nse_borrowings_noncurrent_tag_spelling():
+    xml = """<xbrl>
+      <BorrowingsCurrent contextRef="OneI">0</BorrowingsCurrent>
+      <BorrowingsNoncurrent contextRef="OneI">0</BorrowingsNoncurrent>
+    </xbrl>"""
+    value, tags, status = extract_total_borrowings(xml)
+    assert value == 0
+    assert tags == "BorrowingsNoncurrent+BorrowingsCurrent"
+    assert status == "sum_current_noncurrent"
+
+
 def test_does_not_infer_zero_from_one_missing_component():
     xml = """<xbrl>
       <LongTermBorrowings contextRef="OneI">0</LongTermBorrowings>
