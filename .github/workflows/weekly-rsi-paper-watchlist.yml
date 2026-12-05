@@ -2,7 +2,7 @@ name: Weekly RSI Debt-Free F&O Paper Watchlist
 
 on:
   push:
-    branches: ["feature/historical-options-backtest"]
+    branches: ["feature/angelone-weekly-rsi-execution"]
     paths:
       - "paper_watchlist.py"
       - "prepare_paper_watchlist_data.py"
@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: feature/historical-options-backtest
+          ref: feature/angelone-weekly-rsi-execution
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: feature/historical-options-backtest
+          ref: feature/angelone-weekly-rsi-execution
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -130,7 +130,7 @@ jobs:
           git add journal/paper-trade-journal.xlsx
           if ! git diff --cached --quiet; then
             git commit -m "Update persistent paper-trade journal"
-            git push origin HEAD:feature/historical-options-backtest
+            git push origin HEAD:feature/angelone-weekly-rsi-execution
           else
             echo "Journal unchanged; no commit required."
           fi
