@@ -27,7 +27,7 @@ AGGREGATE_BORROWING_TAGS = (
     "TotalBorrowings", "TotalBorrowingsCurrentAndNonCurrent",
 )
 NONCURRENT_BORROWING_TAGS = (
-    "LongTermBorrowings", "BorrowingsNonCurrent", "NoncurrentBorrowings",
+    "LongTermBorrowings", "BorrowingsNonCurrent", "BorrowingsNoncurrent", "NoncurrentBorrowings",
     "LongTermBorrowingsNoncurrent",
 )
 CURRENT_BORROWING_TAGS = (
