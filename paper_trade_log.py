@@ -308,6 +308,32 @@ def _copy_sheet_values(source, target):
         target.merge_cells(str(rng))
 
 
+def _signal_as_of_date(watchlist_path: str, audit_path: str):
+    dates = []
+    for path in (watchlist_path, audit_path):
+        frame = pd.read_csv(path)
+        if "signal_week_end" in frame.columns:
+            dates.extend(pd.to_datetime(frame["signal_week_end"], errors="coerce").dropna().tolist())
+    return max(dates).date() if dates else None
+
+
+def _make_week_sheet(wb, source_ledger, asof):
+    name = f"Week {asof:%Y-%m-%d}"
+    if name in wb.sheetnames:
+        del wb[name]
+    week = wb.create_sheet(name)
+    for row in source_ledger.iter_rows(values_only=True):
+        week.append(list(row))
+    if source_ledger.max_row <= 1:
+        week.append(["No eligible trades this week. See Signal Register for signal and filter decisions."])
+    for cell in week[1]:
+        if cell.column <= source_ledger.max_column:
+            cell._style = copy(source_ledger.cell(1, cell.column)._style)
+    week.freeze_panes = "A2"
+    week.auto_filter.ref = week.dimensions
+    return week
+
+
 def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: str, output_path: str) -> None:
     """Append this run to the durable journal without overwriting user-entered trade data.
 
@@ -321,17 +347,9 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
         # First run also gets a dated snapshot tab.
         wb = load_workbook(out)
         ledger = wb["Trade Ledger"]
-        signal_dates = [ledger.cell(r, 6).value for r in range(2, ledger.max_row + 1) if ledger.cell(r, 6).value]
-        if signal_dates:
-            asof = max(pd.to_datetime(x).date() for x in signal_dates)
-            name = f"Week {asof:%Y-%m-%d}"
-            ws = wb.create_sheet(name)
-            for row in ledger.iter_rows(values_only=True):
-                ws.append(list(row))
-            for cell in ws[1]:
-                cell._style = copy(ledger.cell(1, cell.column)._style)
-            ws.freeze_panes = "A2"
-            ws.auto_filter.ref = ws.dimensions
+        asof = _signal_as_of_date(watchlist_path, audit_path)
+        if asof:
+            _make_week_sheet(wb, ledger, asof)
         wb.save(out)
         return
 
@@ -383,16 +401,9 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
                 seen.add(row_values)
 
     # Create or refresh one date-specific worksheet. Re-running the same date is idempotent.
-    dates = [new_ledger.cell(r, 6).value for r in range(2, new_ledger.max_row + 1) if new_ledger.cell(r, 6).value]
-    if dates:
-        asof = max(pd.to_datetime(x).date() for x in dates)
-        week_name = f"Week {asof:%Y-%m-%d}"
-        if week_name in existing.sheetnames:
-            del existing[week_name]
-        week = existing.create_sheet(week_name)
-        _copy_sheet_values(new_ledger, week)
-        week.freeze_panes = "A2"
-        week.auto_filter.ref = week.dimensions
+    asof = _signal_as_of_date(watchlist_path, audit_path)
+    if asof:
+        _make_week_sheet(existing, new_ledger, asof)
 
     # Refresh calculated dashboard and methodology, while retaining the user's ledger.
     for sheet_name in ("Dashboard", "Rules & Methodology"):
