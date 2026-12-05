@@ -61,10 +61,13 @@ The collector fails the workflow if the archived prices, required NSE bhavcopies
 
 ## Excel paper-trade journal
 
-The workflow also generates `paper-watchlist/paper-trade-journal.xlsx` with four tabs:
-- **Trade Ledger**: one row per selected setup, with manual actual entry/exit fields and formula-driven share sizing, target, holding days, gross/net P&L and returns.
-- **Signal Register**: all detected RSI signals and filter decisions, including excluded or skipped candidates.
-- **Dashboard**: closed/open trade counts, win rate, net P&L, average return/holding days, trading costs and profit factor.
-- **Rules & Methodology**: frozen strategy definitions and calculation conventions.
+The workflow maintains a persistent workbook at `journal/paper-trade-journal.xlsx` and uploads a copy with each successful run. It contains:
+- **Trade Ledger**: permanent master ledger. New Trade IDs are appended; existing manual buy/sell fields, notes, and status values are not overwritten.
+- **Signal Register**: signal/filter audit rows are appended without duplicating identical rows.
+- **Dashboard**: performance formulas are refreshed from the master ledger.
+- **Rules & Methodology**: strategy definitions and calculation conventions.
+- **Week YYYY-MM-DD**: a separate snapshot worksheet for each signal week. Re-running the same as-of date refreshes that week's snapshot rather than creating duplicate tabs.
+
+The workflow commits the updated workbook back to the repository. Do not edit a downloaded artifact expecting the next run to import those edits; edit the committed `journal/paper-trade-journal.xlsx` in the repository (or replace that file with your edited master workbook) so the next run starts from the latest saved copy.
 
 Each trade has a ₹25,000 budget. Shares are rounded down to whole shares using the actual buy price. Charges are entered separately so net P&L is not overstated. NSE sector lookups are best-effort; the sector audit is retained and unavailable sectors are labelled rather than guessed. The workbook is a paper-trading log only.
