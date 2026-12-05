@@ -49,7 +49,8 @@ def test_trade_journal_has_formulas_and_four_tabs(tmp_path, monkeypatch):
     assert ws["M2"].value == 25000
     assert ws["N2"].value == '=IF(OR(L2="",L2<=0),"",ROUNDDOWN(M2/L2,0))'
     assert ws["Q2"].value == '=IF(L2="","",L2*1.07)'
-    assert ws["AD2"].value == '=IF(L2="","",IF(L2<=I2,"SKIP - entry at/below Week-1 low","OK"))'
+    assert ws["AI1"].value == "Next Session Open (₹)"
+    assert ws["AD2"].value == '=IF(AI2="","PENDING - opening price required",IF(AI2<=I2,"SKIP - open at/below Week-1 low","OK"))'
 
 
 
