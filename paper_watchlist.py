@@ -152,15 +152,17 @@ def build_watchlist(
             and pd.notna(last.previous_rsi) and pd.notna(last.previous_rsi_sma9)
             and last.previous_rsi <= last.previous_rsi_sma9
             and last.rsi14 > last.rsi_sma9
-            and last.rsi14 > 60
         )
         if crossed:
+            rsi_threshold_pass = bool(last.rsi14 > 60)
             weekly_parts.append({
                 "symbol": symbol,
                 "signal_week_start": pd.Timestamp(last.first_date).date().isoformat(),
                 "signal_week_end": pd.Timestamp(last.last_date).date().isoformat(),
                 "weekly_rsi14": round(float(last.rsi14), 4),
                 "weekly_rsi_sma9": round(float(last.rsi_sma9), 4),
+                "rsi_above_60": rsi_threshold_pass,
+                "rsi_rule_status": "pass" if rsi_threshold_pass else "reject_rsi_not_above_60",
                 "signal_week_low": float(last.low),
                 "stop_week_start": pd.Timestamp(previous_week.first_date).date().isoformat(),
                 "stop_week_end": pd.Timestamp(previous_week.last_date).date().isoformat(),
@@ -174,9 +176,9 @@ def build_watchlist(
 
     columns = [
         "symbol", "signal_week_start", "signal_week_end", "weekly_rsi14",
-        "weekly_rsi_sma9", "signal_week_low", "stop_week_start",
+        "weekly_rsi_sma9", "rsi_above_60", "rsi_rule_status", "signal_week_low", "stop_week_start",
         "stop_week_end", "stop_week_low", "fno_eligible",
-        "company_type", "is_bank", "total_borrowings", "debt_free", "selection_status",
+        "company_type", "is_bank", "total_borrowings", "debt_free", "selection_status", "rejection_reason",
     ]
     audit = pd.DataFrame(weekly_parts)
     if audit.empty:
@@ -184,15 +186,25 @@ def build_watchlist(
         return audit.copy(), audit, eligible_universe
 
     audit["selection_status"] = "excluded"
-    audit.loc[~audit.fno_eligible, "selection_status"] = "not_current_fno"
-    audit.loc[audit.fno_eligible & ~audit.is_bank & ~audit.company_type.eq("NON_BANK"), "selection_status"] = "unknown_company_type"
-    audit.loc[audit.fno_eligible & audit.company_type.eq("NON_BANK") & audit.total_borrowings.isna(), "selection_status"] = "missing_fundamentals"
-    audit.loc[audit.fno_eligible & audit.company_type.eq("NON_BANK") & audit.total_borrowings.notna() & ~audit.debt_free, "selection_status"] = "has_borrowings"
-    audit.loc[audit.fno_eligible & audit.is_bank, "selection_status"] = "bank_exempt"
-    valid = audit[audit.fno_eligible & (audit.is_bank | (audit.company_type.eq("NON_BANK") & audit.debt_free))].copy()
+    audit["rejection_reason"] = ""
+    audit.loc[~audit.rsi_above_60, "selection_status"] = "rejected_rsi_threshold"
+    audit.loc[~audit.rsi_above_60, "rejection_reason"] = "Weekly RSI(14) crossed above 9-week SMA but was not strictly greater than 60"
+    audit.loc[audit.rsi_above_60 & ~audit.fno_eligible, "selection_status"] = "not_current_fno"
+    audit.loc[audit.rsi_above_60 & ~audit.fno_eligible, "rejection_reason"] = "Not in the latest point-in-time stock F&O universe"
+    audit.loc[audit.rsi_above_60 & audit.fno_eligible & ~audit.is_bank & ~audit.company_type.eq("NON_BANK"), "selection_status"] = "unknown_company_type"
+    audit.loc[audit.selection_status.eq("unknown_company_type"), "rejection_reason"] = "Company type is unknown or not explicitly classified as BANK/NON_BANK"
+    audit.loc[audit.rsi_above_60 & audit.fno_eligible & audit.company_type.eq("NON_BANK") & audit.total_borrowings.isna(), "selection_status"] = "missing_fundamentals"
+    audit.loc[audit.selection_status.eq("missing_fundamentals"), "rejection_reason"] = "Latest available total borrowings is missing/unknown"
+    audit.loc[audit.rsi_above_60 & audit.fno_eligible & audit.company_type.eq("NON_BANK") & audit.total_borrowings.notna() & ~audit.debt_free, "selection_status"] = "has_borrowings"
+    audit.loc[audit.selection_status.eq("has_borrowings"), "rejection_reason"] = "Non-bank has reported total borrowings greater than zero"
+    audit.loc[audit.rsi_above_60 & audit.fno_eligible & audit.is_bank, "selection_status"] = "bank_exempt"
+    audit.loc[audit.rsi_above_60 & audit.fno_eligible & audit.company_type.eq("NON_BANK") & audit.debt_free, "selection_status"] = "eligible_zero_borrowings"
+    valid = audit[audit.rsi_above_60 & audit.fno_eligible & (audit.is_bank | (audit.company_type.eq("NON_BANK") & audit.debt_free))].copy()
     valid = valid.sort_values(["weekly_rsi14", "symbol"], ascending=[False, True])
     selected_symbols = set(valid.head(limit).symbol)
-    audit.loc[audit.symbol.isin(selected_symbols), "selection_status"] = "selected"
+    audit.loc[valid.symbol.isin(selected_symbols) & audit.symbol.isin(selected_symbols), "selection_status"] = "selected"
+    audit.loc[audit.symbol.isin(selected_symbols), "rejection_reason"] = "Qualified; selected within top-10 RSI ranking"
+    audit.loc[audit.selection_status.eq("eligible_zero_borrowings") | audit.selection_status.eq("bank_exempt"), "rejection_reason"] = "Passed RSI, F&O and financial filters but ranked outside selected batch limit"
     selected = audit[audit.selection_status.eq("selected")].copy()
     selected.insert(0, "rank", range(1, len(selected) + 1))
     selected["target_pct"] = 7.0
