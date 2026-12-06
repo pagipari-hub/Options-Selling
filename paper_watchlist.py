@@ -178,7 +178,7 @@ def build_watchlist(
         "symbol", "signal_week_start", "signal_week_end", "weekly_rsi14",
         "weekly_rsi_sma9", "rsi_above_60", "rsi_rule_status", "signal_week_low", "stop_week_start",
         "stop_week_end", "stop_week_low", "fno_eligible",
-        "company_type", "is_bank", "total_borrowings", "debt_free", "selection_status", "rejection_reason",
+        "company_type", "is_bank", "total_borrowings", "debt_free", "selection_status", "rejection_reason", "qualification_reason",
     ]
     audit = pd.DataFrame(weekly_parts)
     if audit.empty:
@@ -205,6 +205,36 @@ def build_watchlist(
     audit.loc[valid.symbol.isin(selected_symbols) & audit.symbol.isin(selected_symbols), "selection_status"] = "selected"
     audit.loc[audit.symbol.isin(selected_symbols), "rejection_reason"] = "Qualified; selected within top-10 RSI ranking"
     audit.loc[audit.selection_status.eq("eligible_zero_borrowings") | audit.selection_status.eq("bank_exempt"), "rejection_reason"] = "Passed RSI, F&O and financial filters but ranked outside selected batch limit"
+    def decision_reasons(row):
+        reasons = []
+        if not bool(row.rsi_above_60):
+            reasons.append("RSI(14) is not strictly greater than 60")
+        if not bool(row.fno_eligible):
+            reasons.append("Not in current point-in-time stock F&O universe")
+        if bool(row.rsi_above_60) and bool(row.fno_eligible):
+            if bool(row.is_bank):
+                pass
+            elif row.company_type != "NON_BANK":
+                reasons.append("Company type is unknown or not explicitly classified")
+            elif pd.isna(row.total_borrowings):
+                reasons.append("Total borrowings data is missing/unknown")
+            elif not bool(row.debt_free):
+                reasons.append("Non-bank has total borrowings greater than zero")
+        if row.selection_status == "eligible_zero_borrowings" or row.selection_status == "bank_exempt":
+            reasons.append("Qualified but ranked outside the top-10 batch limit")
+        return "; ".join(reasons)
+
+    def qualification_reason(row):
+        if not bool(row.rsi_above_60) or not bool(row.fno_eligible):
+            return ""
+        if bool(row.is_bank):
+            return "Weekly RSI(14) crossed above 9-week SMA; RSI >60; current F&O member; bank debt-filter exemption"
+        if row.company_type == "NON_BANK" and bool(row.debt_free):
+            return "Weekly RSI(14) crossed above 9-week SMA; RSI >60; current F&O member; non-bank total borrowings = 0"
+        return ""
+
+    audit["rejection_reason"] = audit.apply(decision_reasons, axis=1)
+    audit["qualification_reason"] = audit.apply(qualification_reason, axis=1)
     selected = audit[audit.selection_status.eq("selected")].copy()
     selected.insert(0, "rank", range(1, len(selected) + 1))
     selected["target_pct"] = 7.0
