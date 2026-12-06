@@ -28,7 +28,7 @@ def _fetch_one(session: requests.Session, day: pd.Timestamp) -> dict:
             frame = pd.read_csv(io.BytesIO(response.content))
             frame.columns = [str(c).strip().lower() for c in frame.columns]
             name_col = next((c for c in frame.columns if c.replace(" ", "") in ("indexname",)), None)
-            close_col = next((c for c in frame.columns if c.replace(" ", "") in ("closing", "close")), None)
+            close_col = next((c for c in frame.columns if c.replace(" ", "") in ("closing", "close", "closingindexvalue")), None)
             if not name_col or not close_col:
                 raise ValueError(f"Unexpected NSE archive columns for {day.date()}: {list(frame.columns)}")
             names = frame[name_col].astype(str).str.strip().str.upper()
