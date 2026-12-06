@@ -43,7 +43,7 @@ jobs:
           test -s nse-data/options.csv
           ls -lh nse-data/
       - name: Run 5%, 10%, 20% target comparison
-        run: python backtest/stock_rsi_targets.py --underlying nse-data/underlying.csv --options nse-data/options.csv --out target-results
+        run: python -m backtest.stock_rsi_targets --underlying nse-data/underlying.csv --options nse-data/options.csv --out target-results
       - name: Upload target comparison
         if: always()
         uses: actions/upload-artifact@v4
