@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/stock-rsi-target-comparison.yml"
       - "backtest/stock_rsi_targets.py"
+      - "backtest/fetch_nifty_index.py"
   workflow_dispatch:
     inputs:
       artifact_run_id:
