@@ -182,7 +182,8 @@ def main():
       "universe":"Date-aware symbols with listed stock options on entry date.",
       "corporate_actions":"Split/bonus adjusted OHLC; unresolved rights/merger/demerger/other event-spanning trades excluded from headline metrics.",
       "index_filter_source":"Official NSE Indices NIFTY 50 historical price-index daily closes; EMA calculated on completed daily closes. Filter evaluated on signal-day close; entry remains next session open.",
-      "index_filter_scenarios":filter_summaries,\n      "results":all_summaries
+      "index_filter_scenarios":filter_summaries,
+      "results":all_summaries
     }
     (out/"target_comparison.json").write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
