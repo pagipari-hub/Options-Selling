@@ -17,7 +17,7 @@ def _price_column(data: pd.DataFrame, name: str) -> pd.Series:
         )
     return pd.to_numeric(data[name], errors="coerce")
 
-def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross") -> pd.DataFrame:
+def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross", market_filter: str = "none", index_regime: pd.DataFrame | None = None) -> pd.DataFrame:
     """Compare RSI-average crossover against a fresh upward cross of RSI 60."""
     rows=[]
     data=frame.copy()
@@ -77,7 +77,7 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
                 "symbol":symbol,"signal_date":pd.Timestamp(sig.date).date().isoformat(),
                 "entry_date":pd.Timestamp(ent.date).date().isoformat(),"entry_price":ep,
                 "entry_week_prior_week_low":stop,"stop_price":stop,
-                "entry_mode":entry_mode,"target_pct":target_pct,"target_price":target,
+                "entry_mode":entry_mode,"market_filter":market_filter,"target_pct":target_pct,"target_price":target,
                 "exit_date":pd.Timestamp(xd).date().isoformat() if xd is not None else None,
                 "exit_price":xp,"exit_reason":reason,
                 "holding_sessions":int(xi-(i+1)+1),
@@ -118,7 +118,7 @@ def summarize(trades: pd.DataFrame, target: float) -> dict:
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--underlying",required=True); p.add_argument("--options",required=True)
-    p.add_argument("--out",default="target-results"); p.add_argument("--actions")
+    p.add_argument("--out",default="target-results"); p.add_argument("--actions"); p.add_argument("--index-data")
     a=p.parse_args()
     elig=load_fno_eligibility(a.options)
     u=pd.read_csv(a.underlying,parse_dates=["date"])
@@ -133,8 +133,27 @@ def main():
         t=run_target(u,elig,target,mode)
         t=flag_trades_crossing_unresolved_actions(t,audit,end)
         t.to_csv(out/f"{mode}_target_{int(target)}pct_trades.csv",index=False)
-        summary=summarize(t,target); summary["entry_mode"]=mode
+        summary=summarize(t,target); summary["entry_mode"]=mode; summary["market_filter"]="none"
         all_summaries.append(summary)
+    filter_summaries=[]
+    if a.index_data:
+      index=pd.read_csv(a.index_data,parse_dates=["date"])
+      if not {"date","close"}.issubset(index.columns):
+        raise ValueError("--index-data must contain date,close columns")
+      index=index.dropna(subset=["date","close"]).drop_duplicates("date").sort_values("date")
+      index["ema10"]=index.close.ewm(span=10,adjust=False,min_periods=10).mean()
+      index["ema20"]=index.close.ewm(span=20,adjust=False,min_periods=20).mean()
+      index["nifty50_ema10"]=index.close.gt(index.ema10)
+      index["nifty50_ema20"]=index.close.gt(index.ema20)
+      index["nifty50_above_both"]=index.nifty50_ema10 & index.nifty50_ema20
+      regimes=index[["date","nifty50_ema10","nifty50_ema20","nifty50_above_both"]]
+      for market_filter in ("nifty50_ema10","nifty50_ema20","nifty50_above_both"):
+        for target in (5.0,10.0,20.0):
+          t=run_target(u,elig,target,"fresh_rsi60",market_filter,regimes)
+          t=flag_trades_crossing_unresolved_actions(t,audit,end)
+          t.to_csv(out/f"fresh_rsi60_{market_filter}_target_{int(target)}pct_trades.csv",index=False)
+          summary=summarize(t,target); summary["entry_mode"]="fresh_rsi60"; summary["market_filter"]=market_filter
+          filter_summaries.append(summary)
     result={
       "entry_rules":{
         "rsi_average_cross":"RSI(14) crosses above its 9-session RSI average while RSI(14)>60; enter next session open",
@@ -146,7 +165,7 @@ def main():
       "returns":"Gross stock returns; no brokerage, taxes, slippage or dividends. Trade-level, unweighted and non-compounded.",
       "universe":"Date-aware symbols with listed stock options on entry date.",
       "corporate_actions":"Split/bonus adjusted OHLC; unresolved rights/merger/demerger/other event-spanning trades excluded from headline metrics.",
-      "results":all_summaries
+      "index_filter_source":"Official NSE Indices NIFTY 50 historical price-index daily closes; EMA calculated on completed daily closes. Filter evaluated on signal-day close; entry remains next session open.",\n      "index_filter_scenarios":filter_summaries,\n      "results":all_summaries
     }
     (out/"target_comparison.json").write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
