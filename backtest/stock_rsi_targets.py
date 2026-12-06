@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixed-target tests with no RSI fallback and prior-entry-week low stop."""
+"""Fixed-target tests with no RSI fallback and prior-entry-week low stop. NIFTY regime filter included."""
 from __future__ import annotations
 import argparse, json
 from pathlib import Path
