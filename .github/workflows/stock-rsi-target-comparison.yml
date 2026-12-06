@@ -42,8 +42,10 @@ jobs:
           test -s nse-data/underlying.csv
           test -s nse-data/options.csv
           ls -lh nse-data/
+      - name: Download official NIFTY 50 historical index data
+        run: python -m backtest.fetch_nifty_index --underlying nse-data/underlying.csv --out nse-data/nifty50.csv
       - name: Run 5%, 10%, 20% target comparison
-        run: python -m backtest.stock_rsi_targets --underlying nse-data/underlying.csv --options nse-data/options.csv --out target-results
+        run: python -m backtest.stock_rsi_targets --underlying nse-data/underlying.csv --options nse-data/options.csv --index-data nse-data/nifty50.csv --out target-results
       - name: Upload target comparison
         if: always()
         uses: actions/upload-artifact@v4
