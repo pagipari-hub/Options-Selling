@@ -146,3 +146,24 @@ def test_unknown_company_type_is_not_assumed_non_bank_even_if_borrowings_zero():
     )
     assert selected.empty
     assert universe.iloc[0].universe_status == "unknown_company_type"
+
+def test_logs_rsi_cross_below_60_with_explicit_rejection(monkeypatch):
+    ohlc, fno, fundamentals = make_inputs()
+
+    def forced_rsi(close, period=14):
+        values = pd.Series(50.0, index=close.index)
+        values.iloc[-1] = 55.0
+        return values
+
+    monkeypatch.setattr("paper_watchlist.rsi_wilder", forced_rsi)
+    selected, audit, _ = build_watchlist(ohlc, fno, fundamentals, "2025-09-05")
+
+    assert selected.empty
+    assert len(audit) == 1
+    row = audit.iloc[0]
+    assert row["symbol"] == "ABC"
+    assert row["rsi_above_60"] == False
+    assert row["rsi_rule_status"] == "reject_rsi_not_above_60"
+    assert row["selection_status"] == "rejected_rsi_threshold"
+    assert "not strictly greater than 60" in row["rejection_reason"]
+
