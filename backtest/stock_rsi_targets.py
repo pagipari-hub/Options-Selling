@@ -18,8 +18,11 @@ def _price_column(data: pd.DataFrame, name: str) -> pd.Series:
     return pd.to_numeric(data[name], errors="coerce")
 
 def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross", market_filter: str = "none", index_regime: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Compare RSI-average crossover against a fresh upward cross of RSI 60."""
+    """Run target/stop simulation with an optional signal-day NIFTY regime."""
     rows=[]
+    if market_filter != "none" and index_regime is None:
+        raise ValueError("index_regime is required when a market filter is enabled")
+    regime = index_regime.set_index("date") if index_regime is not None else None
     data=frame.copy()
     data["symbol"]=data["symbol"].astype(str).str.strip().str.upper()
     for c in ["open","high","low","close"]:
@@ -42,6 +45,10 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
             ed=pd.Timestamp(ent.date).strftime("%Y-%m-%d")
             if not bool(sig.entry_signal) or (symbol,ed) not in eligible or float(ent.open)<=0:
                 i+=1; continue
+            if market_filter != "none":
+                signal_date = pd.Timestamp(sig.date)
+                if signal_date not in regime.index or not bool(regime.loc[signal_date, market_filter]):
+                    i+=1; continue
             entry_week=ent.week
             prior_week=entry_week-1
             prior_week_rows=g[g.week.eq(prior_week)]
@@ -113,6 +120,15 @@ def summarize(trades: pd.DataFrame, target: float) -> dict:
         "average_holding_sessions":round(clean.holding_sessions.mean(),2) if len(clean) else None,
         "profit_factor":round(wins.sum()/abs(losses.sum()),4) if len(losses) and losses.sum()!=0 else None,
         "total_trade_return_pct_non_compounded":round(r.sum(),4) if len(r) else None,
+        "by_entry_year": {
+            str(year): {
+                "trades": int(values.count()),
+                "win_rate_pct": round((values > 0).mean()*100, 2),
+                "average_return_pct": round(values.mean(), 4),
+                "median_return_pct": round(values.median(), 4),
+            }
+            for year, values in clean.assign(entry_year=pd.to_datetime(clean.entry_date).dt.year).groupby("entry_year").return_pct
+        } if not clean.empty else {},
     }
 
 def main():
@@ -165,7 +181,8 @@ def main():
       "returns":"Gross stock returns; no brokerage, taxes, slippage or dividends. Trade-level, unweighted and non-compounded.",
       "universe":"Date-aware symbols with listed stock options on entry date.",
       "corporate_actions":"Split/bonus adjusted OHLC; unresolved rights/merger/demerger/other event-spanning trades excluded from headline metrics.",
-      "index_filter_source":"Official NSE Indices NIFTY 50 historical price-index daily closes; EMA calculated on completed daily closes. Filter evaluated on signal-day close; entry remains next session open.",\n      "index_filter_scenarios":filter_summaries,\n      "results":all_summaries
+      "index_filter_source":"Official NSE Indices NIFTY 50 historical price-index daily closes; EMA calculated on completed daily closes. Filter evaluated on signal-day close; entry remains next session open.",
+      "index_filter_scenarios":filter_summaries,\n      "results":all_summaries
     }
     (out/"target_comparison.json").write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
