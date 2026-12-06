@@ -1,62 +1,61 @@
 #!/usr/bin/env python3
-"""Download official NIFTY 50 daily price-index history from NSE Indices."""
+"""Download official NSE daily NIFTY 50 historical index closes."""
 from __future__ import annotations
 import argparse
-import json
 from datetime import timedelta
 from pathlib import Path
 import time
+from urllib.parse import urlencode
 import pandas as pd
 import requests
 
-BASE = "https://www.niftyindices.com"
-ENDPOINT = BASE + "/Backpage.aspx/getHistoricaldatatabletoString"
-PAGE = BASE + "/reports/historical-data"
+BASE = "https://www.nseindia.com"
+ENDPOINT = BASE + "/api/historical/indicesHistory"
 
 def download_index(start: pd.Timestamp, end: pd.Timestamp, index_name: str = "NIFTY 50") -> pd.DataFrame:
     session = requests.Session()
     headers = {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
-        "Accept": "application/json, text/javascript, */*; q=0.01",
-        "Content-Type": "application/json; charset=UTF-8",
-        "Origin": BASE,
-        "Referer": PAGE,
-        "X-Requested-With": "XMLHttpRequest",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": BASE + "/",
     }
-    # Warm the official historical-data page to establish any required session cookies.
-    page = session.get(PAGE, headers={"User-Agent": headers["User-Agent"]}, timeout=30)
-    page.raise_for_status()
+    home = session.get(BASE + "/", headers=headers, timeout=30)
+    home.raise_for_status()
     frames = []
     cursor = pd.Timestamp(start).normalize()
     end = pd.Timestamp(end).normalize()
     while cursor <= end:
         chunk_end = min(cursor + timedelta(days=360), end)
-        details = {
-            "name": index_name,
-            "indexName": index_name,
-            "startDate": cursor.strftime("%d %b %Y"),
-            "endDate": chunk_end.strftime("%d %b %Y"),
+        params = {
+            "indexType": index_name.replace(" ", "%20"),
+            "from": cursor.strftime("%d-%m-%Y"),
+            "to": chunk_end.strftime("%d-%m-%Y"),
         }
-        response = session.post(
-            ENDPOINT, data=json.dumps({"cinfo": json.dumps(details)}),
-            headers=headers, timeout=60,
-        )
+        response = session.get(ENDPOINT, params=params, headers=headers, timeout=60)
         response.raise_for_status()
-        payload = response.json()
-        raw = payload.get("d")
-        records = json.loads(raw) if isinstance(raw, str) else raw
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                f"NSE index API returned non-JSON (HTTP {response.status_code}, "
+                f"content-type {response.headers.get('Content-Type')}): {response.text[:400]!r}"
+            ) from exc
+        data = payload.get("data", {})
+        records = data.get("indexCloseOnlineRecords", []) if isinstance(data, dict) else []
         if records:
             frame = pd.DataFrame(records)
-            required = {"HistoricalDate", "CLOSE"}
-            if not required.issubset(frame.columns):
-                raise ValueError(f"Unexpected {index_name} response columns: {list(frame.columns)}")
-            frame["date"] = pd.to_datetime(frame["HistoricalDate"], format="%d %b %Y", errors="coerce")
-            frame["close"] = pd.to_numeric(frame["CLOSE"], errors="coerce")
+            date_col = next((c for c in ("EOD_TIMESTAMP", "TIMESTAMP", "HistoricalDate") if c in frame), None)
+            close_col = next((c for c in ("EOD_CLOSE_INDEX_VAL", "CLOSE", "CLOSE_INDEX_VAL") if c in frame), None)
+            if not date_col or not close_col:
+                raise ValueError(f"Unexpected NSE index history fields: {list(frame.columns)}")
+            frame["date"] = pd.to_datetime(frame[date_col], dayfirst=True, errors="coerce")
+            frame["close"] = pd.to_numeric(frame[close_col], errors="coerce")
             frame["index_name"] = index_name
             frames.append(frame[["date", "index_name", "close"]])
         cursor = chunk_end + timedelta(days=1)
         if cursor <= end:
-            time.sleep(0.25)
+            time.sleep(0.5)
     if not frames:
         raise RuntimeError(f"No historical data returned for {index_name}")
     result = pd.concat(frames, ignore_index=True).dropna(subset=["date", "close"])
