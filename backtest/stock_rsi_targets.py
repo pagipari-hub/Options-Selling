@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent fixed-profit-target tests for the validated stock RSI entry signal."""
+"""Fixed-target tests with no RSI fallback and prior-entry-week low stop."""
 from __future__ import annotations
 import argparse, json
 from pathlib import Path
@@ -9,16 +9,27 @@ from backtest.stock_rsi_backtest import (
 )
 from backtest.nse_corporate_actions import apply_price_adjustments, fetch_actions
 
+def _price_column(data: pd.DataFrame, name: str) -> pd.Series:
+    adjusted = "adj_" + name
+    if adjusted in data.columns:
+        return pd.to_numeric(data[adjusted], errors="coerce").fillna(
+            pd.to_numeric(data[name], errors="coerce")
+        )
+    return pd.to_numeric(data[name], errors="coerce")
+
 def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float) -> pd.DataFrame:
+    """Enter on the existing daily RSI signal; exit only at target or prior-week-low stop."""
     rows=[]
     data=frame.copy()
     data["symbol"]=data["symbol"].astype(str).str.strip().str.upper()
     for c in ["open","high","low","close"]:
-        data[c]=pd.to_numeric(data.get("adj_"+c, data[c]), errors="coerce")
-    data=data.dropna(subset=["date","symbol","open","high","close"])
+        data[c]=_price_column(data,c)
+    data=data.dropna(subset=["date","symbol","open","high","low","close"])
     data=data.drop_duplicates(["symbol","date"]).sort_values(["symbol","date"])
+    data["date"]=pd.to_datetime(data["date"])
     for symbol, raw in data.groupby("symbol", sort=False):
         g=add_signals(raw).reset_index(drop=True)
+        g["week"]=g.date.dt.to_period("W-FRI")
         i=0
         while i < len(g)-1:
             sig=g.iloc[i]
@@ -26,21 +37,32 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
             ed=pd.Timestamp(ent.date).strftime("%Y-%m-%d")
             if not bool(sig.entry_signal) or (symbol,ed) not in eligible or float(ent.open)<=0:
                 i+=1; continue
-            ep=float(ent.open); target=ep*(1+target_pct/100)
-            done=False
-            # Starting on entry session: target is checked intraday. RSI exit is
-            # confirmed at close and executed at the following session open.
-            for k in range(i+1,len(g)):
-                bar=g.iloc[k]
-                if k>i+1 and bool(g.iloc[k-1].exit_signal):
-                    xp=float(bar.open); reason="RSI_EXIT"
-                    xd=bar.date; xi=k; break
-                hi=float(bar.high); op=float(bar.open)
-                if hi>=target:
-                    xp=max(target,op) if op>=target else target
-                    reason="TARGET"; xd=bar.date; xi=k; break
+            entry_week=ent.week
+            prior_week=entry_week-1
+            prior_week_rows=g[g.week.eq(prior_week)]
+            if prior_week_rows.empty:
+                i+=1; continue
+            stop=float(prior_week_rows.low.min())
+            ep=float(ent.open)
+            target=ep*(1+target_pct/100)
+            # If entry itself gaps below (or opens at) the stop, exit at the open.
+            if ep<=stop:
+                xp=ep; reason="STOP_GAP_AT_ENTRY"; xd=ent.date; xi=i+1
             else:
                 xp=None; reason="OPEN_AT_END"; xd=None; xi=len(g)-1
+                for k in range(i+1,len(g)):
+                    bar=g.iloc[k]
+                    op=float(bar.open); hi=float(bar.high); lo=float(bar.low)
+                    # Conservative daily-bar convention: if both levels are touched,
+                    # assume the stop happened first because intraday order is unknown.
+                    if op<=stop:
+                        xp=op; reason="STOP_GAP"; xd=bar.date; xi=k; break
+                    if lo<=stop:
+                        xp=stop; reason="STOP"; xd=bar.date; xi=k; break
+                    if op>=target:
+                        xp=op; reason="TARGET_GAP"; xd=bar.date; xi=k; break
+                    if hi>=target:
+                        xp=target; reason="TARGET"; xd=bar.date; xi=k; break
             if xp is not None:
                 ret=(xp/ep-1)*100
                 status="closed"
@@ -49,9 +71,11 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
             rows.append({
                 "symbol":symbol,"signal_date":pd.Timestamp(sig.date).date().isoformat(),
                 "entry_date":pd.Timestamp(ent.date).date().isoformat(),"entry_price":ep,
+                "entry_week_prior_week_low":stop,"stop_price":stop,
                 "target_pct":target_pct,"target_price":target,
                 "exit_date":pd.Timestamp(xd).date().isoformat() if xd is not None else None,
-                "exit_price":xp,"exit_reason":reason,"holding_sessions":int(xi-(i+1)+1),
+                "exit_price":xp,"exit_reason":reason,
+                "holding_sessions":int(xi-(i+1)+1),
                 "return_pct":ret,"status":status,
             })
             if status=="closed":
@@ -66,15 +90,17 @@ def summarize(trades: pd.DataFrame, target: float) -> dict:
         clean=closed[closed.eligible_for_summary.astype(bool)]
     else: clean=closed
     r=clean.return_pct.dropna() if not clean.empty else pd.Series(dtype=float)
-    hits=clean[clean.exit_reason.eq("TARGET")] if not clean.empty else clean
+    hits=clean[clean.exit_reason.str.startswith("TARGET")] if not clean.empty else clean
     wins=r[r>0]; losses=r[r<0]
+    stop_exits=clean[clean.exit_reason.str.startswith("STOP")] if not clean.empty else clean
     return {
         "target_pct":target,"total_trades":int(len(trades)),
         "closed_trades_total":int(len(closed)),"closed_trades_excluded_corporate_action_review":int(len(closed)-len(clean)),
         "eligible_closed_trades":int(len(clean)),
         "target_hits":int(len(hits)),
         "target_hit_rate_pct_of_eligible_closed":round(len(hits)/len(clean)*100,2) if len(clean) else None,
-        "fallback_rsi_exits":int((clean.exit_reason=="RSI_EXIT").sum()) if not clean.empty else 0,
+        "stop_exits":int(len(stop_exits)),
+        "stop_exit_rate_pct_of_eligible_closed":round(len(stop_exits)/len(clean)*100,2) if len(clean) else None,
         "open_at_end":int((trades.status=="open_at_end_of_data").sum()) if not trades.empty else 0,
         "win_rate_pct":round((r>0).mean()*100,2) if len(r) else None,
         "average_return_pct":round(r.mean(),4) if len(r) else None,
@@ -104,8 +130,9 @@ def main():
         all_summaries.append(summarize(t,target))
     result={
       "entry_rule":"RSI(14) crosses above its 9-session RSI average while RSI(14)>60; enter next session open",
-      "exit_rule":"Intraday high reaches fixed target: exit at target, or at open if opening above target; otherwise exit next session open after RSI(14) crosses below 65. No stop-loss.",
-      "execution_caveat":"Daily OHLC cannot establish intraday path, but only one target threshold is tested and no competing stop is present. Gap-up target fills receive open-price improvement.",
+      "exit_rule":"No RSI fallback. Exit only when the fixed profit target or the low of the calendar week immediately before the entry week is reached.",
+      "stop_rule":"Stop = minimum daily low in the full prior W-FRI calendar week. If session opens at/below stop, fill at open; otherwise stop fill at stop. If both stop and target are touched in one daily bar, conservatively assume stop first.",
+      "execution_caveat":"Daily OHLC cannot establish intraday ordering. Stop-first convention is conservative when both stop and target are touched in one session. Adjusted OHLC is used with raw-price fallback when an adjusted value is missing.",
       "returns":"Gross stock returns; no brokerage, taxes, slippage or dividends. Trade-level, unweighted and non-compounded.",
       "universe":"Date-aware symbols with listed stock options on entry date.",
       "corporate_actions":"Split/bonus adjusted OHLC; unresolved rights/merger/demerger/other event-spanning trades excluded from headline metrics.",
