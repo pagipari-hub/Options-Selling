@@ -28,7 +28,7 @@ def download_index(start: pd.Timestamp, end: pd.Timestamp, index_name: str = "NI
     while cursor <= end:
         chunk_end = min(cursor + timedelta(days=360), end)
         params = {
-            "indexType": index_name.replace(" ", "%20"),
+            "indexType": index_name,
             "from": cursor.strftime("%d-%m-%Y"),
             "to": chunk_end.strftime("%d-%m-%Y"),
         }
