@@ -17,8 +17,8 @@ def _price_column(data: pd.DataFrame, name: str) -> pd.Series:
         )
     return pd.to_numeric(data[name], errors="coerce")
 
-def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float) -> pd.DataFrame:
-    """Enter on the existing daily RSI signal; exit only at target or prior-week-low stop."""
+def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross") -> pd.DataFrame:
+    """Compare RSI-average crossover against a fresh upward cross of RSI 60."""
     rows=[]
     data=frame.copy()
     data["symbol"]=data["symbol"].astype(str).str.strip().str.upper()
@@ -29,6 +29,11 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
     data["date"]=pd.to_datetime(data["date"])
     for symbol, raw in data.groupby("symbol", sort=False):
         g=add_signals(raw).reset_index(drop=True)
+        if entry_mode == "fresh_rsi60":
+            # First session RSI moves from <=60 to >60; no RSI-average condition.
+            g["entry_signal"] = (g["rsi14"] > 60) & (g["rsi14"].shift(1) <= 60)
+        elif entry_mode != "rsi_average_cross":
+            raise ValueError(f"Unknown entry_mode: {entry_mode}")
         g["week"]=g.date.dt.to_period("W-FRI")
         i=0
         while i < len(g)-1:
@@ -72,7 +77,7 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
                 "symbol":symbol,"signal_date":pd.Timestamp(sig.date).date().isoformat(),
                 "entry_date":pd.Timestamp(ent.date).date().isoformat(),"entry_price":ep,
                 "entry_week_prior_week_low":stop,"stop_price":stop,
-                "target_pct":target_pct,"target_price":target,
+                "entry_mode":entry_mode,"target_pct":target_pct,"target_price":target,
                 "exit_date":pd.Timestamp(xd).date().isoformat() if xd is not None else None,
                 "exit_price":xp,"exit_reason":reason,
                 "holding_sessions":int(xi-(i+1)+1),
@@ -123,14 +128,19 @@ def main():
     end=pd.to_datetime(u.date).max()
     out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
     all_summaries=[]
-    for target in (5.0,10.0,20.0):
-        t=run_target(u,elig,target)
+    for mode in ("rsi_average_cross", "fresh_rsi60"):
+      for target in (5.0,10.0,20.0):
+        t=run_target(u,elig,target,mode)
         t=flag_trades_crossing_unresolved_actions(t,audit,end)
-        t.to_csv(out/f"target_{int(target)}pct_trades.csv",index=False)
-        all_summaries.append(summarize(t,target))
+        t.to_csv(out/f"{mode}_target_{int(target)}pct_trades.csv",index=False)
+        summary=summarize(t,target); summary["entry_mode"]=mode
+        all_summaries.append(summary)
     result={
-      "entry_rule":"RSI(14) crosses above its 9-session RSI average while RSI(14)>60; enter next session open",
-      "exit_rule":"No RSI fallback. Exit only when the fixed profit target or the low of the calendar week immediately before the entry week is reached.",
+      "entry_rules":{
+        "rsi_average_cross":"RSI(14) crosses above its 9-session RSI average while RSI(14)>60; enter next session open",
+        "fresh_rsi60":"RSI(14) moves from <=60 to >60; no RSI-average crossover requirement; enter next session open"
+      },
+      "exit_rule":"No RSI fallback. Exit only when the fixed profit target or the low of the calendar week immediately before the entry week is reached. Identical exit logic is applied to both entry modes.",
       "stop_rule":"Stop = minimum daily low in the full prior W-FRI calendar week. If session opens at/below stop, fill at open; otherwise stop fill at stop. If both stop and target are touched in one daily bar, conservatively assume stop first.",
       "execution_caveat":"Daily OHLC cannot establish intraday ordering. Stop-first convention is conservative when both stop and target are touched in one session. Adjusted OHLC is used with raw-price fallback when an adjusted value is missing.",
       "returns":"Gross stock returns; no brokerage, taxes, slippage or dividends. Trade-level, unweighted and non-compounded.",
