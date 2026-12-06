@@ -271,10 +271,6 @@ def main() -> None:
     build_workbook(args.watchlist, args.universe_detail, args.audit, args.out)
 
 
-if __name__ == "__main__":
-    main()
-
-
 def _copy_sheet_values(source, target):
     """Replace target contents with source contents, retaining workbook-level sheet identity."""
     for row in target.iter_rows():
@@ -435,3 +431,7 @@ def build_workbook(watchlist_path: str, universe_detail_path: str, audit_path: s
 
     existing.save(out)
     staging.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
