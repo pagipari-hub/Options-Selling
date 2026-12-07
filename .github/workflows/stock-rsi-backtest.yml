@@ -1,0 +1,61 @@
+name: Stock RSI Crossover Backtest
+
+on:
+  push:
+    branches: ["feature/historical-options-backtest"]
+    paths:
+      - ".github/workflows/stock-rsi-backtest.yml"
+      - "backtest/stock_rsi_backtest.py"
+      - "backtest/nse_corporate_actions.py"
+      - "tests/test_stock_rsi_backtest.py"
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: "GitHub Actions run ID containing the archived NSE market data"
+        required: true
+        default: "47060718254"
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  stock-rsi-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install pandas pytest requests pyarrow
+      - name: Run RSI strategy unit tests
+        run: python -m pytest -q tests/test_stock_rsi_backtest.py
+      - name: Restore archived NSE data
+        uses: actions/download-artifact@v4
+        with:
+          name: nse-market-data-2019-01-01-2026-12-01
+          run-id: ${{ inputs.artifact_run_id || '47060718254' }}
+          github-token: ${{ github.token }}
+          path: nse-data
+      - name: Validate archived data
+        run: |
+          test -s nse-data/underlying.csv
+          test -s nse-data/options.csv
+          ls -lh nse-data/
+      - name: Run stock RSI backtest
+        run: >-
+          python backtest/stock_rsi_backtest.py
+          --underlying nse-data/underlying.csv
+          --options nse-data/options.csv
+          --out stock-rsi-results
+      - name: Upload stock RSI results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-rsi-crossover-results
+          path: stock-rsi-results/
+          if-no-files-found: warn
+          retention-days: 30

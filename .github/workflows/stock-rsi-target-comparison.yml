@@ -1,0 +1,58 @@
+name: RSI Fixed Profit Target Comparison
+on:
+  push:
+    branches: ["feature/historical-options-backtest"]
+    paths:
+      - ".github/workflows/stock-rsi-target-comparison.yml"
+      - "backtest/stock_rsi_targets.py"
+      - "backtest/fetch_nifty_index.py"
+      - "tests/test_stock_rsi_backtest.py"
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: "Archived NSE market-data workflow run ID"
+        required: true
+        default: "47060718254"
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare-targets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/historical-options-backtest
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install pandas pytest requests pyarrow
+      - name: Test RSI strategy
+        run: python -m pytest -q tests/test_stock_rsi_backtest.py
+      - name: Restore archived NSE data
+        uses: actions/download-artifact@v4
+        with:
+          name: nse-market-data-2019-01-01-2026-12-01
+          run-id: ${{ github.event.inputs.artifact_run_id || '47060718254' }}
+          github-token: ${{ github.token }}
+          path: nse-data
+      - name: Validate archived data
+        run: |
+          test -s nse-data/underlying.csv
+          test -s nse-data/options.csv
+          ls -lh nse-data/
+      - name: Download official NIFTY 50 historical index data
+        run: python -m backtest.fetch_nifty_index --underlying nse-data/underlying.csv --out nse-data/nifty50.csv
+      - name: Run 5%, 10%, 20% target comparison
+        run: python -m backtest.stock_rsi_targets --underlying nse-data/underlying.csv --options nse-data/options.csv --index-data nse-data/nifty50.csv --out target-results
+      - name: Upload target comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-rsi-fixed-target-comparison
+          path: target-results/
+          if-no-files-found: warn
+          retention-days: 30

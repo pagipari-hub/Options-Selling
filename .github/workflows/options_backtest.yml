@@ -1,0 +1,49 @@
+name: NSE Historical Market Data Archive
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "First session (YYYY-MM-DD)"
+        required: true
+        default: "2019-01-01"
+        type: string
+      end_date:
+        description: "Last session (YYYY-MM-DD)"
+        required: true
+        default: "2026-12-01"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  BACKTEST_START_DATE: ${{ inputs.start_date || '2019-01-01' }}
+  BACKTEST_END_DATE: ${{ inputs.end_date || '2026-12-01' }}
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install backtest dependencies
+        run: python -m pip install --upgrade pip pandas requests
+      - name: Download official NSE bhavcopies
+        run: >-
+          python backtest/nse_bhavcopy.py
+          --start "$BACKTEST_START_DATE"
+          --end "$BACKTEST_END_DATE"
+          --out nse-data
+      - name: Back up downloaded NSE market data
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nse-market-data-${{ env.BACKTEST_START_DATE }}-${{ env.BACKTEST_END_DATE }}
+          path: nse-data/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,45 @@
+name: Backtest Engine Tests
+
+on:
+  pull_request:
+    paths:
+      - "backtest/**"
+      - "tests/**"
+      - ".github/workflows/backtest-tests.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "backtest/**"
+      - "tests/**"
+      - ".github/workflows/backtest-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pandas pytest requests openpyxl
+      - run: python -m compileall -q backtest
+      - run: python -m pytest -q
+
+      - name: Smoke-test one legacy and one UDiFF NSE session
+        continue-on-error: true
+        run: >-
+          python backtest/nse_bhavcopy.py
+          --start 2024-07-05
+          --end 2024-07-08
+          --out nse-smoke-data
+      - name: Upload NSE archive smoke-test data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nse-archive-smoke-test
+          path: nse-smoke-data/
+          if-no-files-found: ignore
+          retention-days: 7
