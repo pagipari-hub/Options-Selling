@@ -17,7 +17,16 @@ def _price_column(data: pd.DataFrame, name: str) -> pd.Series:
         )
     return pd.to_numeric(data[name], errors="coerce")
 
-def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross", market_filter: str = "none", index_regime: pd.DataFrame | None = None, stock_filter: str = "none") -> pd.DataFrame:
+def add_52w_high_zone(frame: pd.DataFrame, lookback: int = 252, proximity: float = 0.10) -> pd.DataFrame:
+    """Mark rows whose close is within `proximity` below the trailing high."""
+    result = frame.sort_values("date").copy()
+    result["high_52w"] = result["high"].rolling(lookback, min_periods=lookback).max()
+    result["within_10pct_of_52w_high"] = result["close"] >= ((1.0 - proximity) * result["high_52w"])
+    return result
+
+
+def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross", market_filter: str = "none", index_regime: pd.DataFrame | None = None, stock_filter: str = "none"):
+
     """Run target/stop simulation with optional signal-day index and stock-strength filters."""
     rows=[]
     if market_filter != "none" and index_regime is None:
@@ -37,8 +46,7 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
         # 52-week zone = signal-day close is at least 90% of the highest daily high
         # over the latest 252 trading sessions, including the signal session.
         # Require a complete 252-session lookback; no future bars are used.
-        g["high_52w"] = g["high"].rolling(252, min_periods=252).max()
-        g["within_10pct_of_52w_high"] = g["close"] >= (0.90 * g["high_52w"])
+        g = add_52w_high_zone(g, lookback=252, proximity=0.10)
         if entry_mode == "fresh_rsi60":
             # First session RSI moves from <=60 to >60; no RSI-average condition.
             g["entry_signal"] = (g["rsi14"] > 60) & (g["rsi14"].shift(1) <= 60)
