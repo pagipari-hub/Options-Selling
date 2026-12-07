@@ -17,8 +17,8 @@ def _price_column(data: pd.DataFrame, name: str) -> pd.Series:
         )
     return pd.to_numeric(data[name], errors="coerce")
 
-def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross", market_filter: str = "none", index_regime: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Run target/stop simulation with an optional signal-day NIFTY regime."""
+def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: float, entry_mode: str = "rsi_average_cross", market_filter: str = "none", index_regime: pd.DataFrame | None = None, stock_filter: str = "none") -> pd.DataFrame:
+    """Run target/stop simulation with optional signal-day index and stock-strength filters."""
     rows=[]
     if market_filter != "none" and index_regime is None:
         raise ValueError("index_regime is required when a market filter is enabled")
@@ -30,8 +30,15 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
     data=data.dropna(subset=["date","symbol","open","high","low","close"])
     data=data.drop_duplicates(["symbol","date"]).sort_values(["symbol","date"])
     data["date"]=pd.to_datetime(data["date"])
+    if stock_filter not in ("none", "high52_zone_10pct"):
+        raise ValueError(f"Unknown stock_filter: {stock_filter}")
     for symbol, raw in data.groupby("symbol", sort=False):
         g=add_signals(raw).reset_index(drop=True)
+        # 52-week zone = signal-day close is at least 90% of the highest daily high
+        # over the latest 252 trading sessions, including the signal session.
+        # Require a complete 252-session lookback; no future bars are used.
+        g["high_52w"] = g["high"].rolling(252, min_periods=252).max()
+        g["within_10pct_of_52w_high"] = g["close"] >= (0.90 * g["high_52w"])
         if entry_mode == "fresh_rsi60":
             # First session RSI moves from <=60 to >60; no RSI-average condition.
             g["entry_signal"] = (g["rsi14"] > 60) & (g["rsi14"].shift(1) <= 60)
@@ -44,6 +51,8 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
             ent=g.iloc[i+1]
             ed=pd.Timestamp(ent.date).strftime("%Y-%m-%d")
             if not bool(sig.entry_signal) or (symbol,ed) not in eligible or float(ent.open)<=0:
+                i+=1; continue
+            if stock_filter == "high52_zone_10pct" and not bool(sig.within_10pct_of_52w_high):
                 i+=1; continue
             if market_filter != "none":
                 signal_date = pd.Timestamp(sig.date)
@@ -84,7 +93,10 @@ def run_target(frame: pd.DataFrame, eligible: set[tuple[str,str]], target_pct: f
                 "symbol":symbol,"signal_date":pd.Timestamp(sig.date).date().isoformat(),
                 "entry_date":pd.Timestamp(ent.date).date().isoformat(),"entry_price":ep,
                 "entry_week_prior_week_low":stop,"stop_price":stop,
-                "entry_mode":entry_mode,"market_filter":market_filter,"target_pct":target_pct,"target_price":target,
+                "entry_mode":entry_mode,"market_filter":market_filter,"stock_filter":stock_filter,"signal_close":float(sig.close),
+                "high_52w":float(sig.high_52w) if pd.notna(sig.high_52w) else None,
+                "distance_below_52w_high_pct":round((1-float(sig.close)/float(sig.high_52w))*100,4) if pd.notna(sig.high_52w) and float(sig.high_52w)>0 else None,
+                "target_pct":target_pct,"target_price":target,
                 "exit_date":pd.Timestamp(xd).date().isoformat() if xd is not None else None,
                 "exit_price":xp,"exit_reason":reason,
                 "holding_sessions":int(xi-(i+1)+1),
@@ -152,6 +164,15 @@ def main():
         summary=summarize(t,target); summary["entry_mode"]=mode; summary["market_filter"]="none"
         all_summaries.append(summary)
     filter_summaries=[]
+    high52_summaries=[]
+    combined_summaries=[]
+    # Test the 52-week-high zone independently and alongside NIFTY EMA20.
+    for target in (5.0,10.0,20.0):
+      t=run_target(u,elig,target,"fresh_rsi60",stock_filter="high52_zone_10pct")
+      t=flag_trades_crossing_unresolved_actions(t,audit,end)
+      t.to_csv(out/f"fresh_rsi60_high52_zone_10pct_target_{int(target)}pct_trades.csv",index=False)
+      summary=summarize(t,target); summary["entry_mode"]="fresh_rsi60"; summary["market_filter"]="none"
+      summary["stock_filter"]="high52_zone_10pct"; high52_summaries.append(summary)
     if a.index_data:
       index=pd.read_csv(a.index_data,parse_dates=["date"])
       if not {"date","close"}.issubset(index.columns):
@@ -170,6 +191,12 @@ def main():
           t.to_csv(out/f"fresh_rsi60_{market_filter}_target_{int(target)}pct_trades.csv",index=False)
           summary=summarize(t,target); summary["entry_mode"]="fresh_rsi60"; summary["market_filter"]=market_filter
           filter_summaries.append(summary)
+      for target in (5.0,10.0,20.0):
+        t=run_target(u,elig,target,"fresh_rsi60","nifty50_ema20",regimes,stock_filter="high52_zone_10pct")
+        t=flag_trades_crossing_unresolved_actions(t,audit,end)
+        t.to_csv(out/f"fresh_rsi60_nifty50_ema20_and_high52_zone_10pct_target_{int(target)}pct_trades.csv",index=False)
+        summary=summarize(t,target); summary["entry_mode"]="fresh_rsi60"; summary["market_filter"]="nifty50_ema20"
+        summary["stock_filter"]="high52_zone_10pct"; combined_summaries.append(summary)
     result={
       "entry_rules":{
         "rsi_average_cross":"RSI(14) crosses above its 9-session RSI average while RSI(14)>60; enter next session open",
@@ -183,6 +210,9 @@ def main():
       "corporate_actions":"Split/bonus adjusted OHLC; unresolved rights/merger/demerger/other event-spanning trades excluded from headline metrics.",
       "index_filter_source":"Official NSE Indices NIFTY 50 historical price-index daily closes; EMA calculated on completed daily closes. Filter evaluated on signal-day close; entry remains next session open.",
       "index_filter_scenarios":filter_summaries,
+      "stock_filter_definition":"high52_zone_10pct: signal-day close >= 90% of the maximum daily high over the latest 252 trading sessions, including the signal session; require all 252 observations; calculate from adjusted high/close when available; evaluate at signal-day close and enter next session open.",
+      "high52_zone_scenarios":high52_summaries,
+      "nifty_ema20_plus_high52_zone_scenarios":combined_summaries,
       "results":all_summaries
     }
     (out/"target_comparison.json").write_text(json.dumps(result,indent=2))
