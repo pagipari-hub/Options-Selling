@@ -6,6 +6,7 @@ on:
       - ".github/workflows/stock-rsi-target-comparison.yml"
       - "backtest/stock_rsi_targets.py"
       - "backtest/fetch_nifty_index.py"
+      - "tests/test_stock_rsi_backtest.py"
   workflow_dispatch:
     inputs:
       artifact_run_id:
