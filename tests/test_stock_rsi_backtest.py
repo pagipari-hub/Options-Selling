@@ -188,3 +188,27 @@ def test_summary_excludes_flagged_trade_from_headline_metrics():
     assert summary["closed_trades_excluded_corporate_action_review"] == 1
     assert summary["closed_trades"] == 1
     assert summary["average_return_pct"] == 10.0
+
+
+from backtest.stock_rsi_targets import add_52w_high_zone
+
+
+def test_52w_high_zone_requires_full_lookback_and_uses_ten_percent_band():
+    dates = pd.bdate_range("2024-01-01", periods=253)
+    frame = pd.DataFrame({
+        "date": dates,
+        "high": [100.0] * 252 + [110.0],
+        "close": [90.0] * 251 + [89.99, 99.0],
+    })
+    result = add_52w_high_zone(frame, lookback=252, proximity=0.10)
+    assert pd.isna(result.high_52w.iloc[250])
+    assert result.high_52w.iloc[251] == 100.0
+    assert not bool(result.within_10pct_of_52w_high.iloc[251])
+    assert result.within_10pct_of_52w_high.iloc[252]
+
+
+def test_52w_high_zone_boundary_is_inclusive():
+    dates = pd.bdate_range("2024-01-01", periods=252)
+    frame = pd.DataFrame({"date": dates, "high": [100.0] * 252, "close": [90.0] * 252})
+    result = add_52w_high_zone(frame, lookback=252, proximity=0.10)
+    assert bool(result.within_10pct_of_52w_high.iloc[-1])
