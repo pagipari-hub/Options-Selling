@@ -29,7 +29,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install data and test dependencies
-        run: python -m pip install --upgrade pip pandas pytest
+        run: python -m pip install --upgrade pip pandas pytest requests pyarrow
 
       - name: Restore the existing NSE archive from this repository
         uses: actions/download-artifact@v4
@@ -48,11 +48,28 @@ jobs:
 
       - name: Get the covered-call engine source
         run: |
-          git clone --depth 1 --branch feat/covered-call-engine https://github.com/pagipari-hub/stock-income-engine.git stock-income-engine
+          git clone --depth 1 --branch main https://github.com/pagipari-hub/stock-income-engine.git stock-income-engine
           python -m pip install -e "stock-income-engine[dev]"
 
       - name: Test covered-call engine
-        run: pytest -q stock-income-engine/tests/test_covered_call.py
+        run: |
+          pytest -q stock-income-engine/tests/test_covered_call.py stock-income-engine/tests/test_normalize_nse_actions.py
+
+      - name: Fetch NSE corporate actions for the four stocks
+        run: |
+          python - <<'PY'
+          from datetime import date
+          from backtest.nse_corporate_actions import fetch_actions
+
+          symbols = ["HDFCBANK", "RELIANCE", "IOC", "SBIN"]
+          actions = fetch_actions(
+              date(2019, 1, 1), date(2026, 12, 1), symbols=symbols
+          )
+          actions.to_csv("nse-data/corporate_actions_raw.csv", index=False)
+          print("Corporate-action rows:", len(actions))
+          if "source_provider" in actions:
+              print("Sources:", actions["source_provider"].value_counts().to_dict())
+          PY
 
       - name: Audit and extract the four stocks
         run: |
@@ -60,11 +77,19 @@ jobs:
             --data-dir nse-data \
             --out-dir reports/nse-archive-audit
 
+      - name: Normalize NSE share-unit actions and dividends
+        run: |
+          python stock-income-engine/scripts/normalize_nse_actions.py \
+            --input nse-data/corporate_actions_raw.csv \
+            --out-dir reports/nse-archive-audit
+
       - name: Run 3% and 5% OTM covered-call scenarios
         run: |
           python -m stock_income_engine.covered_call \
             --underlying reports/nse-archive-audit/target_underlying.csv \
             --options reports/nse-archive-audit/target_options.csv \
+            --corporate-actions reports/nse-archive-audit/share_actions.csv \
+            --dividends reports/nse-archive-audit/dividends.csv \
             --targets 3,5 \
             --premium-haircut-pct 5 \
             --out covered-call-results
@@ -76,6 +101,7 @@ jobs:
           name: covered-call-four-stock-research
           path: |
             reports/nse-archive-audit/
+            nse-data/corporate_actions_raw.csv
             covered-call-results/
           if-no-files-found: warn
           retention-days: 30
