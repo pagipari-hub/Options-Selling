@@ -51,9 +51,8 @@ jobs:
           git clone --depth 1 --branch main https://github.com/pagipari-hub/stock-income-engine.git stock-income-engine
           python -m pip install -e "stock-income-engine[dev]"
 
-      - name: Test covered-call engine
-        run: |
-          pytest -q stock-income-engine/tests/test_covered_call.py stock-income-engine/tests/test_normalize_nse_actions.py
+      - name: Test all covered-call engine components
+        run: pytest -q stock-income-engine/tests
 
       - name: Fetch NSE corporate actions for the four stocks
         run: |
@@ -83,16 +82,25 @@ jobs:
             --input nse-data/corporate_actions_raw.csv \
             --out-dir reports/nse-archive-audit
 
-      - name: Run 3% and 5% OTM covered-call scenarios
+      - name: Fetch historical NSE whole-lot sizes
         run: |
-          python -m stock_income_engine.covered_call \
+          python stock-income-engine/scripts/fetch_nse_lot_sizes.py \
+            --underlying reports/nse-archive-audit/target_underlying.csv \
+            --out-dir reports/nse-archive-audit \
+            --start-date 2024-02-05
+
+      - name: Run 3% and 5% OTM capital-constrained covered-call scenarios
+        run: |
+          python -m stock_income_engine.contract_level \
             --underlying reports/nse-archive-audit/target_underlying.csv \
             --options reports/nse-archive-audit/target_options.csv \
+            --lot-sizes reports/nse-archive-audit/historical_lot_sizes.csv \
             --corporate-actions reports/nse-archive-audit/share_actions.csv \
             --dividends reports/nse-archive-audit/dividends.csv \
+            --capital-per-stock 1000000 \
             --targets 3,5 \
             --premium-haircut-pct 5 \
-            --out covered-call-results
+            --out covered-call-results-contract
 
       - name: Upload audit and backtest outputs
         if: always()
@@ -102,6 +110,6 @@ jobs:
           path: |
             reports/nse-archive-audit/
             nse-data/corporate_actions_raw.csv
-            covered-call-results/
+            covered-call-results-contract/
           if-no-files-found: warn
           retention-days: 30
