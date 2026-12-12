@@ -1,0 +1,81 @@
+name: Four-Stock Covered-Call Research
+
+on:
+  push:
+    branches: ["research/covered-call-four-stock"]
+    paths:
+      - ".github/workflows/covered-call-research.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: covered-call-four-stock-archive
+  cancel-in-progress: false
+
+jobs:
+  covered-call-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout archive repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install data and test dependencies
+        run: python -m pip install --upgrade pip pandas pytest
+
+      - name: Restore the existing NSE archive from this repository
+        uses: actions/download-artifact@v4
+        with:
+          name: nse-market-data-2019-01-01-2026-12-01
+          run-id: "47060718254"
+          github-token: ${{ github.token }}
+          path: nse-data
+
+      - name: Verify archive files
+        run: |
+          test -s nse-data/underlying.csv
+          test -s nse-data/options.csv
+          echo "Archive restored:"
+          ls -lh nse-data/
+
+      - name: Get the covered-call engine source
+        run: |
+          git clone --depth 1 --branch feat/covered-call-engine https://github.com/pagipari-hub/stock-income-engine.git stock-income-engine
+          python -m pip install -e "stock-income-engine[dev]"
+
+      - name: Test covered-call engine
+        run: pytest -q stock-income-engine/tests/test_covered_call.py
+
+      - name: Audit and extract the four stocks
+        run: |
+          python stock-income-engine/scripts/audit_nse_archive.py \
+            --data-dir nse-data \
+            --out-dir reports/nse-archive-audit
+
+      - name: Run 3% and 5% OTM covered-call scenarios
+        run: |
+          python -m stock_income_engine.covered_call \
+            --underlying reports/nse-archive-audit/target_underlying.csv \
+            --options reports/nse-archive-audit/target_options.csv \
+            --targets 3,5 \
+            --premium-haircut-pct 5 \
+            --out covered-call-results
+
+      - name: Upload audit and backtest outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: covered-call-four-stock-research
+          path: |
+            reports/nse-archive-audit/
+            covered-call-results/
+          if-no-files-found: warn
+          retention-days: 30
