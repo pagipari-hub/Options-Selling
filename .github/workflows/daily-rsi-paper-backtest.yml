@@ -1,0 +1,73 @@
+name: Daily RSI ₹10L Per-Stock Paper Backtest
+
+on:
+  pull_request:
+    branches: ["feature/historical-options-backtest"]
+    paths:
+      - "backtest/daily_rsi_paper_portfolio.py"
+      - "backtest/stock_rsi_backtest.py"
+      - ".github/workflows/daily-rsi-paper-backtest.yml"
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: "Run ID containing the archived NSE market data"
+        required: true
+        default: "47060718254"
+        type: string
+      sleeve_capital:
+        description: "Capital per stock sleeve in INR"
+        required: true
+        default: "1000000"
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  daily-rsi-paper-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/daily-rsi-covered-call-paper-portfolio
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install pandas requests
+      - name: Restore verified NSE market archive
+        uses: actions/download-artifact@v4
+        with:
+          name: nse-market-data-2019-01-01-2026-12-01
+          run-id: ${{ inputs.artifact_run_id || '47060718254' }}
+          github-token: ${{ github.token }}
+          path: nse-data
+      - name: Validate archive
+        run: |
+          test -s nse-data/underlying.csv
+          test -s nse-data/options.csv
+          ls -lh nse-data/
+      - name: Run daily RSI stock backtest
+        run: |
+          python backtest/stock_rsi_backtest.py \
+            --underlying nse-data/underlying.csv \
+            --options nse-data/options.csv \
+            --out daily-rsi-stock-results
+      - name: Capitalise trades into ₹10 lakh per-stock sleeves
+        run: |
+          python backtest/daily_rsi_paper_portfolio.py \
+            --trades daily-rsi-stock-results/trades.csv \
+            --sleeve-capital "${{ inputs.sleeve_capital || '1000000' }}" \
+            --out daily-rsi-paper-portfolio
+      - name: Upload daily RSI paper results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-rsi-10l-paper-results
+          path: |
+            daily-rsi-stock-results/
+            daily-rsi-paper-portfolio/
+          if-no-files-found: warn
+          retention-days: 60
