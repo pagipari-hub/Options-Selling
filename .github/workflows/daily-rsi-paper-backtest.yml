@@ -58,7 +58,7 @@ jobs:
       - name: Capitalise trades into ₹10 lakh per-stock sleeves
         run: |
           python backtest/daily_rsi_paper_portfolio.py \
-            --trades daily-rsi-stock-results/trades.csv \
+            --trades daily-rsi-stock-results/trades_clean.csv \
             --sleeve-capital "${{ inputs.sleeve_capital || '1000000' }}" \
             --out daily-rsi-paper-portfolio
       - name: Upload daily RSI paper results
